@@ -21,8 +21,15 @@
   let sourceBase64 = null;
   let sourceFileName = '';
   let sourceTotalPages = 0;
+  let sourcePdfDoc = null;     // pdf-lib PDFDocument of the source (cached)
   let splitParts = [];       // { label, startPage, endPage, pageCount }
   let isSplitting = false;
+
+  // Map: partIndex -> tabId (so each part gets its own persistent tab)
+  let previewTabMap = {};
+
+  // Track which tab we last rendered (for re-render detection)
+  let lastRenderedTabId = null;
 
   // ============================================================
   // DOM References
@@ -136,16 +143,18 @@
     // Load into PdfTabs for preview
     pdfTabs.openFiles([{ filePath: result.filePath, data: result.data }]);
 
-    // Count pages using pdf-lib
+    // Count pages using pdf-lib and cache the doc
     var pdfBytes = Buffer.from(result.data, 'base64');
     PDFDocument.load(pdfBytes, { ignoreEncryption: true }).then(function (pdfDoc) {
       sourceTotalPages = pdfDoc.getPageCount();
+      sourcePdfDoc = pdfDoc;
       updateSidebarInfo();
       updateSplitPreview();
       dom.performSplitBtn.disabled = false;
     }).catch(function (err) {
       console.warn('[split] Could not count pages:', err.message);
       sourceTotalPages = 0;
+      sourcePdfDoc = null;
       updateSidebarInfo();
     });
 
@@ -249,7 +258,85 @@
     return parts;
   }
 
+  // ============================================================
+  // Close all preview tabs (called when split mode changes)
+  // ============================================================
+  function closeAllPreviewTabs() {
+    var tabIds = Object.keys(previewTabMap).map(function (k) { return previewTabMap[k]; });
+    if (tabIds.length > 0 && pdfTabs) {
+      for (var i = tabIds.length - 1; i >= 0; i--) {
+        pdfTabs.closeTab(tabIds[i]);
+      }
+    }
+    previewTabMap = {};
+    lastRenderedTabId = null;
+  }
+
+  // ============================================================
+  // Preview a split part: generate a temp PDF and open in its own tab
+  // ============================================================
+  async function previewSplitPart(partIndex) {
+    if (!sourcePdfDoc || !pdfTabs || !pdfViewer) return;
+
+    var part = splitParts[partIndex];
+    if (!part) return;
+
+    try {
+      // If this part already has a tab open and it's still alive, just switch to it
+      var existingTabId = previewTabMap[partIndex];
+      if (existingTabId !== undefined) {
+        var tabExists = pdfTabs.getTab(existingTabId);
+        if (tabExists && !tabExists.disposed) {
+          pdfTabs.switchTab(existingTabId);
+          return;
+        }
+      }
+
+      // Create a new PDF document with just the pages of this part
+      var newDoc = await PDFDocument.create();
+      var pageIndices = [];
+      for (var p = part.startPage - 1; p < part.endPage; p++) {
+        pageIndices.push(p);
+      }
+      var copiedPages = await newDoc.copyPages(sourcePdfDoc, pageIndices);
+      copiedPages.forEach(function (page) {
+        newDoc.addPage(page);
+      });
+      var newBytes = await newDoc.save({ useObjectStreams: true });
+      var partBase64 = Buffer.from(newBytes).toString('base64');
+
+      // Create a unique preview file path so PdfTabs doesn't match it to the source
+      var baseName = sourceFileName.replace(/\.pdf$/i, '') || 'output';
+      var previewFileName = baseName + ' — ' + part.label + ' (p' + part.startPage + '-' + part.endPage + ').pdf';
+      var previewFilePath = 'preview://' + baseName + '/' + part.label;
+
+      // Record active tab ID before opening so we can identify the new one
+      var beforeTabId = pdfTabs.getActiveTab ? (pdfTabs.getActiveTab() || {}).id : null;
+
+      // Open the preview in a new tab
+      pdfTabs.openFiles([{ filePath: previewFilePath, data: partBase64, fileName: previewFileName }]);
+
+      // The newly opened tab becomes active — record its ID in the map
+      var afterTab = pdfTabs.getActiveTab ? pdfTabs.getActiveTab() : null;
+      if (afterTab && afterTab.id !== beforeTabId) {
+        previewTabMap[partIndex] = afterTab.id;
+      }
+
+    } catch (err) {
+      console.error('[split] Preview generation failed:', err);
+      if (typeof window.SmartPDF.showErrorToast === 'function') {
+        window.SmartPDF.showErrorToast('Could not generate preview: ' + err.message);
+      }
+    }
+  }
+
+  // ============================================================
+  // Update Split Preview UI
+  // ============================================================
   function updateSplitPreview() {
+    // Close all existing preview tabs when split definition changes
+    closeAllPreviewTabs();
+
     splitParts = computeSplitParts();
 
     if (splitParts.length === 0 || sourceTotalPages <= 0) {
@@ -263,6 +350,8 @@
     splitParts.forEach(function (part, i) {
       var el = document.createElement('div');
       el.className = 'split-preview-item';
+      el.dataset.partIndex = i;
+      el.title = 'Click to preview "' + part.label + '" (pages ' + part.startPage + '-' + part.endPage + ')';
 
       var iconSpan = document.createElement('span');
       iconSpan.className = 'split-preview-item-icon';
@@ -278,6 +367,12 @@
       pagesSpan.className = 'split-preview-item-pages';
       pagesSpan.textContent = 'p' + part.startPage + '-' + part.endPage + ' (' + part.pageCount + ' pg)';
       el.appendChild(pagesSpan);
+
+      // Click handler for preview
+      el.addEventListener('click', function (e) {
+        var idx = parseInt(this.dataset.partIndex, 10);
+        previewSplitPart(idx);
+      });
 
       dom.previewList.appendChild(el);
     });
@@ -459,16 +554,19 @@
       return originalGoToPage(pageNum);
     };
 
-    // Register render callback
+    // Register render callback — re-render when tab changes (e.g. when preview opens)
     if (typeof window.SmartPDF.setPageNav === 'function') {
       window.SmartPDF.setPageNav(function () {
         var tab = getActiveTab();
-        if (tab && pdfViewer) {
-          if (pdfViewer.getPageWrappers().size === 0 && tab.pdfDoc) {
-            onTabLoaded(tab);
-          } else {
-            pdfViewer.scrollToPage(tab.currentPage, true);
-          }
+        if (!tab || !pdfViewer) return;
+
+        // Different tab from last rendered → full re-render
+        if (tab.id !== lastRenderedTabId && tab.pdfDoc) {
+          lastRenderedTabId = tab.id;
+          onTabLoaded(tab);
+        } else if (tab.pdfDoc) {
+          // Same tab, just scroll
+          pdfViewer.scrollToPage(tab.currentPage, true);
         }
       }, renderThumbnails);
     }
@@ -498,6 +596,7 @@
         var pdfBytes = Buffer.from(sourceBase64, 'base64');
         PDFDocument.load(pdfBytes, { ignoreEncryption: true }).then(function (pdfDoc) {
           sourceTotalPages = pdfDoc.getPageCount();
+          sourcePdfDoc = pdfDoc;
           updateSidebarInfo();
           updateSplitPreview();
           dom.performSplitBtn.disabled = false;
@@ -505,7 +604,7 @@
       }
     }
 
-    console.log('[split] Initialized — drop zone always visible');
+    console.log('[split] Initialized');
   }
 
   if (document.readyState === 'complete' || document.readyState === 'interactive') {

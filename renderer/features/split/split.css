@@ -196,6 +196,18 @@
   border-bottom: 1px solid #f0f0f0;
   font-size: 12px;
   color: #333;
+  cursor: pointer;
+  transition: background 0.15s, border-left-color 0.15s;
+  border-left: 3px solid transparent;
+}
+
+.split-preview-item:hover {
+  background: #f0f6ff;
+  border-left-color: #1a73e8;
+}
+
+.split-preview-item:active {
+  background: #e0edff;
 }
 
 .split-preview-item:last-child {
@@ -205,6 +217,11 @@
 .split-preview-item-icon {
   font-size: 14px;
   flex-shrink: 0;
+  transition: transform 0.15s;
+}
+
+.split-preview-item:hover .split-preview-item-icon {
+  transform: scale(1.15);
 }
 
 .split-preview-item-name {
