@@ -154,7 +154,7 @@ function register(ipcMain) {
         let y = size[1] - m - fontSize;
 
         for (let i = 0; i < linesPerPage && lineIdx < lines.length; i++) {
-          page.drawText(lines[lineIdx], {
+          page.drawText(sanitizeText(lines[lineIdx]), {
             x: m,
             y: y,
             size: fontSize,
@@ -177,122 +177,219 @@ function register(ipcMain) {
   });
 
   // ============================================================
-  // Convert: DOCX → PDF
+  // Convert: DOCX → PDF (using mammoth HTML + Electron printToPDF)
   // ============================================================
   ipcMain.handle('convert-to:from-docx', async (event, { base64, fileName, pageSize, orientation, margin }) => {
     try {
       const docxBuffer = Buffer.from(base64, 'base64');
 
-      // Use mammoth to convert DOCX to HTML
-      const result = await mammoth.convertToHtml({ buffer: docxBuffer });
+      // Use mammoth to convert DOCX to HTML with style mapping to preserve alignment
+      const options = {
+        buffer: docxBuffer,
+        styleMap: [
+          // Map paragraph styles to preserve alignment
+          "p[style-name='Title'] => p.title:fresh",
+          "p[style-name='Subtitle'] => p.subtitle:fresh",
+          "p[style-name='Heading 1'] => h1:fresh",
+          "p[style-name='Heading 2'] => h2:fresh",
+          "p[style-name='Heading 3'] => h3:fresh",
+          "p[style-name='Heading 4'] => h4:fresh",
+          "p[style-name='Heading 5'] => h5:fresh",
+          "p[style-name='Heading 6'] => h6:fresh",
+          "p[style-name='TOCHeading'] => p.toc-heading:fresh",
+          "p[style-name='TOC1'] => p.toc1:fresh",
+          "p[style-name='TOC2'] => p.toc2:fresh",
+          "p[style-name='TOC3'] => p.toc3:fresh",
+          "p[style-name='Normal'] => p:fresh",
+          // Preserve inline bold/italic
+          "r[style-name='Strong'] => strong",
+          "r[style-name='Emphasis'] => em",
+        ],
+      };
+      const result = await mammoth.convertToHtml(options);
       const htmlContent = result.value;
 
-      // Extract text content from HTML (strip tags)
-      const textContent = htmlContent.replace(/<[^>]+>/g, ' ')
-        .replace(/&/g, '&')
-        .replace(/</g, '<')
-        .replace(/>/g, '>')
-        .replace(/"/g, '"')
-        .replace(/&#[0-9]+;/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      // Also detect headings from HTML
-      const headings = [];
-      const headingRegex = /<h([1-6])[^>]*>(.*?)<\/h\1>/gi;
-      let match;
-      while ((match = headingRegex.exec(htmlContent)) !== null) {
-        headings.push({
-          level: parseInt(match[1]),
-          text: match[2].replace(/<[^>]+>/g, '').trim(),
-          index: match.index,
-        });
-      }
-
-      // Render to PDF
-      const pdfDoc = await PDFDocument.create();
-      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-      const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-      const size = getPageSize(pageSize || 'A4', orientation || 'portrait');
+      // Build a complete HTML document with print-friendly CSS
+      const pageSizeCSS = getPageSizeCSS(pageSize || 'A4', orientation || 'portrait');
       const m = margin || 40;
-      const fontSize = 11;
-      const headingSizes = { 1: 24, 2: 20, 3: 16, 4: 14, 5: 12, 6: 11 };
-      const lineHeight = fontSize * 1.4;
-      const maxW = size[0] - m * 2;
-      const maxH = size[1] - m * 2;
-      const charsPerLine = Math.floor(maxW / (fontSize * 0.5));
 
-      // Split into paragraphs
-      const paragraphs = textContent.split(/\n{2,}/).filter(p => p.trim());
+      const fullHtml = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page {
+    size: ${pageSizeCSS};
+    margin: ${m}px;
+  }
+  body {
+    font-family: 'Calibri', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.4;
+    color: #000;
+    margin: 0;
+    padding: 0;
+  }
 
-      let page = pdfDoc.addPage(size);
-      let y = size[1] - m - fontSize;
-      let pageNum = 1;
+  /* Title / centered heading styles */
+  p.title {
+    text-align: center;
+    font-size: 26pt;
+    font-weight: bold;
+    margin: 24pt 0 6pt 0;
+  }
+  p.subtitle {
+    text-align: center;
+    font-size: 14pt;
+    margin: 0 0 12pt 0;
+  }
 
-      function addPageBreak() {
-        page = pdfDoc.addPage(size);
-        y = size[1] - m - fontSize;
-        pageNum++;
-      }
+  /* Heading styles */
+  h1 { font-size: 24pt; font-weight: bold; margin: 18pt 0 6pt 0; }
+  h2 { font-size: 20pt; font-weight: bold; margin: 16pt 0 6pt 0; }
+  h3 { font-size: 16pt; font-weight: bold; margin: 14pt 0 6pt 0; }
+  h4 { font-size: 14pt; font-weight: bold; margin: 12pt 0 6pt 0; }
+  h5 { font-size: 12pt; font-weight: bold; margin: 10pt 0 6pt 0; }
+  h6 { font-size: 11pt; font-weight: bold; margin: 8pt 0 6pt 0; }
 
-      for (let p = 0; p < paragraphs.length; p++) {
-        const para = paragraphs[p].trim();
-        if (!para) continue;
+  /* Paragraph */
+  p { margin: 0 0 8pt 0; }
 
-        // Check if this paragraph matches a heading
-        const headingMatch = headings.find(h => para.startsWith(h.text) || h.text.startsWith(para.substring(0, 40)));
-        const isHeading = headingMatch !== undefined;
-        const headingLevel = isHeading ? headingMatch.level : 0;
-        const hSize = isHeading ? (headingSizes[headingLevel] || 16) : fontSize;
-        const hLineH = hSize * 1.3;
-        const currentFont = isHeading ? boldFont : font;
+  /* Table of Contents styles */
+  p.toc-heading {
+    font-size: 16pt;
+    font-weight: bold;
+    margin: 18pt 0 10pt 0;
+  }
+  /* TOC items rendered as flex rows by JavaScript */
+  .toc-row {
+    display: flex;
+    margin: 2pt 0;
+    line-height: 1.6;
+    align-items: baseline;
+  }
+  .toc-row .toc-title-text {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .toc-row .toc-dots {
+    flex: 1;
+    min-width: 10px;
+    border-bottom: 1pt dotted #000;
+    margin: 0 4px;
+    height: 0;
+    align-self: flex-end;
+  }
+  .toc-row .toc-page {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
 
-        // Check if heading needs a new page
-        if (y - hLineH < m) {
-          addPageBreak();
-        }
+  /* Table styles */
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 8pt 0;
+    font-size: 9pt;
+  }
+  table, th, td {
+    border: 1px solid #333;
+  }
+  th, td {
+    padding: 4pt 6pt;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background-color: #d9e2f0;
+    font-weight: bold;
+  }
 
-        if (isHeading) {
-          // Draw heading with spacing
-          y -= 12; // extra space before heading
-          if (y - hLineH < m) addPageBreak();
+  /* List styles */
+  ul, ol { margin: 4pt 0 8pt 0; padding-left: 24pt; }
+  li { margin: 2pt 0; }
 
-          const lines = wrapText(para, Math.floor(maxW / (hSize * 0.55)));
-          for (let l = 0; l < lines.length; l++) {
-            if (y - hLineH < m) addPageBreak();
-            page.drawText(lines[l], {
-              x: m,
-              y: y,
-              size: hSize,
-              font: currentFont,
-              color: rgb(0.1, 0.1, 0.1),
-            });
-            y -= hLineH;
-          }
-          y -= 8; // extra space after heading
-        } else {
-          // Draw paragraph
-          const lines = wrapText(para, charsPerLine);
-          for (let l = 0; l < lines.length; l++) {
-            if (y - lineHeight < m) addPageBreak();
-            page.drawText(lines[l], {
-              x: m,
-              y: y,
-              size: fontSize,
-              font: font,
-              color: rgb(0, 0, 0),
-            });
-            y -= lineHeight;
-          }
-          y -= lineHeight * 0.5; // paragraph spacing
-        }
-      }
+  /* Code styles */
+  code { font-family: 'Courier New', monospace; font-size: 10pt; background: #f0f0f0; padding: 1pt 3pt; }
+  pre { font-family: 'Courier New', monospace; font-size: 10pt; background: #f5f5f5; padding: 8pt; border: 1px solid #ddd; overflow-x: auto; }
 
-      const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
+  /* Image and blockquote */
+  img { max-width: 100%; height: auto; }
+  blockquote { margin: 8pt 0; padding: 4pt 12pt; border-left: 3px solid #ccc; color: #555; }
+
+  /* Preserve any inline alignment from mammoth */
+  [style*="text-align: center"] { text-align: center; }
+  [style*="text-align: right"] { text-align: right; }
+</style>
+<script>
+// Transform TOC entries into proper dot-leader layout
+document.addEventListener('DOMContentLoaded', function() {
+  // Process all paragraphs that look like TOC entries (contain a number at the end)
+  var paragraphs = document.querySelectorAll('p.toc1, p.toc2, p.toc3, p.MsoToc1, p.MsoToc2, p.MsoToc3');
+  paragraphs.forEach(function(p) {
+    var text = p.textContent || '';
+    // Match: text followed by whitespace and a number at the end (page number)
+    var match = text.match(/^(.+?)\\s+(\\d+)$/);
+    if (match) {
+      var titleText = match[1].trim();
+      var pageNum = match[2];
+      p.innerHTML = '<span class="toc-title-text">' + escapeHtml(titleText) + '</span>' +
+                    '<span class="toc-dots"></span>' +
+                    '<span class="toc-page">' + pageNum + '</span>';
+      p.className = 'toc-row';
+    }
+  });
+
+  function escapeHtml(str) {
+    return str.replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
+  }
+});
+</script>
+</head>
+<body>
+${htmlContent}
+</body>
+</html>`;
+
+      // Create a hidden BrowserWindow to render the HTML to PDF
+      const pdfWindow = new BrowserWindow({
+        show: false,
+        width: 1024,
+        height: 768,
+        webPreferences: {
+          offscreen: true,
+          sandbox: false,
+          contextIsolation: false,
+          nodeIntegration: false,
+        },
+      });
+
+      // Load the HTML content
+      await pdfWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fullHtml));
+
+      // Wait for fonts and images to render
+      await new Promise(resolve => setTimeout(resolve, 1000));
+
+      // Generate PDF using Electron's built-in printToPDF
+      const pdfBuffer = await pdfWindow.webContents.printToPDF({
+        printBackground: true,
+        preferCSSPageSize: true,
+        landscape: (orientation || 'portrait') === 'landscape',
+        pageSize: pageSize || 'A4',
+        margins: {
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+        },
+      });
+
+      // Clean up the hidden window
+      pdfWindow.close();
+
       const defaultName = (fileName || 'output').replace(/\.[^.]+$/, '') + '.pdf';
 
-      return { success: true, data: { base64: Buffer.from(pdfBytes).toString('base64'), fileName: defaultName } };
+      return { success: true, data: { base64: pdfBuffer.toString('base64'), fileName: defaultName } };
     } catch (err) {
       console.error('[convert-to] from-docx error:', err);
       return { success: false, error: err.message };
@@ -333,7 +430,7 @@ function register(ipcMain) {
           currentY = tableStartY;
         }
 
-        page.drawText(`Sheet: ${sheetName}`, {
+        page.drawText(sanitizeText(`Sheet: ${sheetName}`), {
           x: m,
           y: currentY + headerRowH,
           size: 12,
@@ -366,7 +463,7 @@ function register(ipcMain) {
 
         for (let c = 0; c < colCount; c++) {
           const cellText = String(headerRow[c] || '');
-          page.drawText(cellText.substring(0, Math.floor(colWidth / 5)), {
+          page.drawText(sanitizeText(cellText.substring(0, Math.floor(colWidth / 5))), {
             x: startX + c * colWidth + 3,
             y: currentY - 2,
             size: headerSize,
@@ -398,7 +495,7 @@ function register(ipcMain) {
 
           for (let c = 0; c < colCount; c++) {
             const cellText = String(row[c] || '');
-            page.drawText(cellText.substring(0, Math.floor(colWidth / 5)), {
+            page.drawText(sanitizeText(cellText.substring(0, Math.floor(colWidth / 5))), {
               x: startX + c * colWidth + 3,
               y: currentY - 3,
               size: fontSize,
@@ -424,101 +521,210 @@ function register(ipcMain) {
   });
 
   // ============================================================
-  // Convert: HTML → PDF
+  // Convert: HTML → PDF (using Electron printToPDF)
   // ============================================================
   ipcMain.handle('convert-to:from-html', async (event, { base64, fileName, pageSize, orientation, margin }) => {
     try {
       const htmlContent = Buffer.from(base64, 'base64').toString('utf-8');
 
-      // Strip HTML tags for text extraction
-      const textContent = htmlContent.replace(/<[^>]+>/g, ' ')
-        .replace(/&/g, '&')
-        .replace(/</g, '<')
-        .replace(/>/g, '>')
-        .replace(/"/g, '"')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      // Extract headings
-      const headings = [];
-      const headingRegex = /<h([1-6])[^>]*>(.*?)<\/h\1>/gi;
-      let match;
-      while ((match = headingRegex.exec(htmlContent)) !== null) {
-        headings.push({
-          level: parseInt(match[1]),
-          text: match[2].replace(/<[^>]+>/g, '').trim(),
-        });
-      }
-
-      // Render to PDF (same approach as DOCX)
-      const pdfDoc = await PDFDocument.create();
-      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-      const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-      const size = getPageSize(pageSize || 'A4', orientation || 'portrait');
+      // Build a complete HTML document with print-friendly CSS
+      const pageSizeCSS = getPageSizeCSS(pageSize || 'A4', orientation || 'portrait');
       const m = margin || 40;
-      const fontSize = 11;
-      const headingSizes = { 1: 24, 2: 20, 3: 16, 4: 14, 5: 12, 6: 11 };
-      const lineHeight = fontSize * 1.4;
-      const maxW = size[0] - m * 2;
-      const charsPerLine = Math.floor(maxW / (fontSize * 0.5));
 
-      const paragraphs = textContent.split(/\n{2,}/).filter(p => p.trim());
+      const fullHtml = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page {
+    size: ${pageSizeCSS};
+    margin: ${m}px;
+  }
+  body {
+    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.4;
+    color: #000;
+    margin: 0;
+    padding: 0;
+  }
+  h1 { font-size: 24pt; font-weight: bold; margin: 18pt 0 6pt 0; }
+  h2 { font-size: 20pt; font-weight: bold; margin: 16pt 0 6pt 0; }
+  h3 { font-size: 16pt; font-weight: bold; margin: 14pt 0 6pt 0; }
+  h4 { font-size: 14pt; font-weight: bold; margin: 12pt 0 6pt 0; }
+  h5 { font-size: 12pt; font-weight: bold; margin: 10pt 0 6pt 0; }
+  h6 { font-size: 11pt; font-weight: bold; margin: 8pt 0 6pt 0; }
+  p { margin: 0 0 8pt 0; }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 8pt 0;
+    font-size: 9pt;
+  }
+  table, th, td {
+    border: 1px solid #333;
+  }
+  th, td {
+    padding: 4pt 6pt;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background-color: #d9e2f0;
+    font-weight: bold;
+  }
+  ul, ol { margin: 4pt 0 8pt 0; padding-left: 24pt; }
+  li { margin: 2pt 0; }
+  code { font-family: 'Courier New', monospace; font-size: 10pt; background: #f0f0f0; padding: 1pt 3pt; }
+  pre { font-family: 'Courier New', monospace; font-size: 10pt; background: #f5f5f5; padding: 8pt; border: 1px solid #ddd; overflow-x: auto; }
+  img { max-width: 100%; height: auto; }
+  blockquote { margin: 8pt 0; padding: 4pt 12pt; border-left: 3px solid #ccc; color: #555; }
+</style>
+</head>
+<body>
+${htmlContent}
+</body>
+</html>`;
 
-      let page = pdfDoc.addPage(size);
-      let y = size[1] - m - fontSize;
+      // Create a hidden BrowserWindow to render the HTML to PDF
+      const pdfWindow = new BrowserWindow({
+        show: false,
+        width: 1024,
+        height: 768,
+        webPreferences: {
+          offscreen: true,
+          sandbox: true,
+        },
+      });
 
-      function addPageBreak() {
-        page = pdfDoc.addPage(size);
-        y = size[1] - m - fontSize;
-      }
+      // Load the HTML content
+      await pdfWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(fullHtml));
 
-      for (let p = 0; p < paragraphs.length; p++) {
-        const para = paragraphs[p].trim();
-        if (!para) continue;
+      // Wait for fonts and images to render
+      await new Promise(resolve => setTimeout(resolve, 500));
 
-        const headingMatch = headings.find(h => para.startsWith(h.text) || h.text.startsWith(para.substring(0, 40)));
-        const isHeading = headingMatch !== undefined;
-        const headingLevel = isHeading ? headingMatch.level : 0;
-        const hSize = isHeading ? (headingSizes[headingLevel] || 16) : fontSize;
-        const hLineH = hSize * 1.3;
-        const currentFont = isHeading ? boldFont : font;
+      // Generate PDF using Electron's built-in printToPDF
+      const pdfBuffer = await pdfWindow.webContents.printToPDF({
+        printBackground: true,
+        preferCSSPageSize: true,
+        landscape: (orientation || 'portrait') === 'landscape',
+        pageSize: pageSize || 'A4',
+        margins: {
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+        },
+      });
 
-        if (isHeading) {
-          y -= 12;
-          if (y - hLineH < m) addPageBreak();
+      // Clean up the hidden window
+      pdfWindow.close();
 
-          const lines = wrapText(para, Math.floor(maxW / (hSize * 0.55)));
-          for (let l = 0; l < lines.length; l++) {
-            if (y - hLineH < m) addPageBreak();
-            page.drawText(lines[l], {
-              x: m, y: y, size: hSize, font: currentFont, color: rgb(0.1, 0.1, 0.1),
-            });
-            y -= hLineH;
-          }
-          y -= 8;
-        } else {
-          const lines = wrapText(para, charsPerLine);
-          for (let l = 0; l < lines.length; l++) {
-            if (y - lineHeight < m) addPageBreak();
-            page.drawText(lines[l], {
-              x: m, y: y, size: fontSize, font: font, color: rgb(0, 0, 0),
-            });
-            y -= lineHeight;
-          }
-          y -= lineHeight * 0.5;
-        }
-      }
-
-      const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
       const defaultName = (fileName || 'output').replace(/\.[^.]+$/, '') + '.pdf';
 
-      return { success: true, data: { base64: Buffer.from(pdfBytes).toString('base64'), fileName: defaultName } };
+      return { success: true, data: { base64: pdfBuffer.toString('base64'), fileName: defaultName } };
     } catch (err) {
       console.error('[convert-to] from-html error:', err);
       return { success: false, error: err.message };
     }
   });
+}
+
+// ============================================================
+// Helper: Sanitize text to only include WinAnsi-encodable characters
+// Replaces common Unicode characters with ASCII equivalents
+// ============================================================
+function sanitizeText(text) {
+  if (!text) return text;
+  // Map common Unicode characters to their ASCII equivalents
+  const charMap = {
+    '\u2013': '-',   // en dash
+    '\u2014': '--',  // em dash
+    '\u2015': '--',  // horizontal bar
+    '\u2018': "'",   // left single quote
+    '\u2019': "'",   // right single quote
+    '\u201A': "'",   // single low-9 quote
+    '\u201B': "'",   // single high-reversed quote
+    '\u201C': '"',   // left double quote
+    '\u201D': '"',   // right double quote
+    '\u201E': '"',   // double low-9 quote
+    '\u2020': '+',   // dagger
+    '\u2021': '++',  // double dagger
+    '\u2022': '*',   // bullet
+    '\u2023': '>',   // triangular bullet
+    '\u2024': '.',   // one dot leader
+    '\u2025': '..',  // two dot leader
+    '\u2026': '...', // ellipsis
+    '\u2027': '.',   // hyphenation point
+    '\u2032': "'",   // prime
+    '\u2033': '"',   // double prime
+    '\u2039': '<',   // single left-pointing angle quote
+    '\u203A': '>',   // single right-pointing angle quote
+    '\u2190': '<-',  // leftwards arrow
+    '\u2191': '^',   // upwards arrow
+    '\u2192': '->',  // rightwards arrow
+    '\u2193': 'v',   // downwards arrow
+    '\u2194': '<->', // left right arrow
+    '\u21D2': '=>',  // rightwards double arrow
+    '\u21D4': '<=>', // left right double arrow
+    '\u2260': '!=',  // not equal to
+    '\u2264': '<=',  // less-than or equal to
+    '\u2265': '>=',  // greater-than or equal to
+    '\u2212': '-',   // minus sign
+    '\u2219': '*',   // bullet operator
+    '\u00AB': '<<',  // left-pointing double angle quote
+    '\u00BB': '>>',  // right-pointing double angle quote
+    '\u00A0': ' ',   // non-breaking space
+    '\u2000': ' ',   // en quad
+    '\u2001': ' ',   // em quad
+    '\u2002': ' ',   // en space
+    '\u2003': ' ',   // em space
+    '\u2004': ' ',   // three-per-em space
+    '\u2005': ' ',   // four-per-em space
+    '\u2006': ' ',   // six-per-em space
+    '\u2007': ' ',   // figure space
+    '\u2008': ' ',   // punctuation space
+    '\u2009': ' ',   // thin space
+    '\u200A': ' ',   // hair space
+    '\u200B': '',    // zero-width space
+    '\u200C': '',    // zero-width non-joiner
+    '\u200D': '',    // zero-width joiner
+    '\uFEFF': '',    // BOM / zero-width no-break space
+  };
+
+  let result = '';
+  for (const ch of text) {
+    const code = ch.charCodeAt(0);
+    if (charMap[ch] !== undefined) {
+      result += charMap[ch];
+    } else if (code <= 0x7F || (code >= 0xA0 && code <= 0xFF)) {
+      // ASCII (0x00-0x7F) or Latin-1 Supplement (0xA0-0xFF) — WinAnsi encodable
+      result += ch;
+    } else {
+      // Non-encodable character — replace with a space or remove
+      result += ' ';
+    }
+  }
+  return result;
+}
+
+// ============================================================
+// Helper: Get CSS page size string for @page rule
+// ============================================================
+function getPageSizeCSS(pageSize, orientation) {
+  let sizeName;
+  switch ((pageSize || 'A4').toUpperCase()) {
+    case 'A3': sizeName = 'A3'; break;
+    case 'A5': sizeName = 'A5'; break;
+    case 'LETTER': sizeName = 'Letter'; break;
+    case 'LEGAL': sizeName = 'Legal'; break;
+    case 'TABLOID': sizeName = 'Tabloid'; break;
+    default: sizeName = 'A4'; break;
+  }
+  if (orientation === 'landscape') {
+    return `${sizeName} landscape`;
+  }
+  return sizeName;
 }
 
 // ============================================================
