@@ -3,9 +3,13 @@
  * SmartPDF - Cross-platform Post-Install Script
  *
  * Runs platform-specific setup tasks after npm install.
- * - macOS: Fixes CFBundleName in Electron.app Info.plist
+ * - macOS: Safe housekeeping (icon validation, no binary modification)
  * - Windows: No special postinstall needed (electron-builder handles it)
  * - Linux: No special postinstall needed
+ *
+ * IMPORTANT: This script does NOT modify Electron's Info.plist or binary files
+ * because doing so corrupts the code signature and causes "SmartPDF is damaged
+ * and can't be opened" errors on macOS (especially Apple Silicon).
  */
 'use strict';
 
@@ -15,12 +19,12 @@ console.log('\n=== SmartPDF Post-Install Setup ===\n');
 console.log('Platform:', platform);
 
 if (platform === 'darwin') {
-  // macOS: Run the macOS branding fix
+  // macOS: Run the safe macOS setup script (housekeeping only, no binary mods)
   console.log('Running macOS-specific setup...');
   try {
     require('./fix-macos-branding.js');
   } catch (err) {
-    console.error('Failed to run macOS branding fix:', err.message);
+    console.error('Failed to run macOS setup:', err.message);
     console.log('This is non-critical; continuing...');
   }
 } else if (platform === 'win32') {

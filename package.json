@@ -7,10 +7,14 @@
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux",
-    "dist:all": "electron-builder --win --mac --linux",
-    "postinstall": "electron-builder install-app-deps && node scripts/postinstall.js"
+    "dist:mac": "electron-builder --mac --dir && bash scripts/postbuild-macos.sh dist/mac-arm64/SmartPDF.app && bash scripts/postbuild-macos.sh dist/mac/SmartPDF.app && echo '--- Build complete ---'",
+    "dist:linux": "electron-builder --linux && bash scripts/postbuild-linux.sh",
+    "dist:current": "bash scripts/build-all.sh current",
+    "dist:all": "bash scripts/build-all.sh",
+    "postinstall": "electron-builder install-app-deps && node scripts/postinstall.js",
+    "postbuild:mac": "bash scripts/postbuild-macos.sh",
+    "postbuild:linux": "bash scripts/postbuild-linux.sh",
+    "postbuild:win": "powershell -ExecutionPolicy Bypass -File scripts/postbuild-windows.ps1"
   },
   "build": {
     "appId": "com.smartpdf.app",
@@ -70,7 +74,20 @@
       ],
       "icon": "assets/logo.icns",
       "category": "public.app-category.productivity",
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist",
+      "helperBundleId": "com.electron.electron.helper",
+      "extendInfo": {
+        "CFBundleName": "SmartPDF",
+        "CFBundleDisplayName": "SmartPDF",
+        "CFBundleIdentifier": "com.smartpdf.app",
+        "CFBundlePackageType": "APPL",
+        "NSHighResolutionCapable": true,
+        "LSApplicationCategoryType": "public.app-category.productivity"
+      }
     },
     "linux": {
       "target": [
@@ -90,6 +107,22 @@
       "icon": "assets/logo.png",
       "category": "Office",
       "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    },
+    "dmg": {
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
+      "iconSize": 80,
+      "iconTextSize": 12
     },
     "artifactName": "${productName}-${version}-win-${arch}.${ext}"
   },
