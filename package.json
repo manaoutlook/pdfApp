@@ -26,6 +26,7 @@
       "main/**/*",
       "renderer/**/*",
       "assets/**/*",
+      "scripts/**/*",
       "node_modules/**/*"
     ],
     "extraResources": [
@@ -38,6 +39,12 @@
       "target": [
         {
           "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
           "arch": [
             "x64"
           ]
@@ -124,7 +131,10 @@
       "iconSize": 80,
       "iconTextSize": 12
     },
-    "artifactName": "${productName}-${version}-win-${arch}.${ext}"
+    "artifactName": "${productName}-Setup-${version}-win-${arch}.${ext}",
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}-win-${arch}.${ext}"
+    }
   },
   "keywords": [],
   "author": "SmartPDF <hello@smartpdf.app>",

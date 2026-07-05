@@ -9,6 +9,8 @@ const { BrowserWindow, dialog } = require('electron');
 const { openAndReadFile, saveBase64File } = require('../utils/file-dialogs');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
+const os = require('os');
 
 // pdfjs-dist setup for Node.js (no canvas needed for text extraction)
 const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
@@ -119,7 +121,7 @@ function register(ipcMain) {
   });
 
   // ============================================================
-  // Convert: PDF → XLSX (extract tables)
+  // Convert: PDF → XLSX (extract tables with formatting)
   // ============================================================
   ipcMain.handle('convert:to-xlsx', async (event, { base64, fileName }) => {
     try {
@@ -379,137 +381,243 @@ function detectTables(textItems, pageWidth) {
 }
 
 // ============================================================
-// Detect headings based on font size
+// PDF → DOCX conversion
+// PRIMARY: Uses Python pdf2docx bridge for high-fidelity output
+//           with tables, images, fonts, and layout fully preserved.
+// FALLBACK: Paragraph-based JS conversion if Python is unavailable.
 // ============================================================
-function detectHeadingLevel(item, avgFontSize) {
-  if (!item || !item.fontSize) return null;
-  const ratio = item.fontSize / (avgFontSize || 11);
-  if (ratio >= 1.8) return HeadingLevel.HEADING_1;
-  if (ratio >= 1.4) return HeadingLevel.HEADING_2;
-  if (ratio >= 1.2) return HeadingLevel.HEADING_3;
-  return null;
+async function extractAndConvertToDocx(base64) {
+  // ---- Try Python pdf2docx bridge first ----
+  const pythonResult = await convertViaPdf2docx(base64);
+  if (pythonResult.success) return pythonResult;
+
+  console.log('[convert] Python pdf2docx unavailable, using JS fallback. Error:', pythonResult.error);
+
+  // ---- Fallback: JS paragraph-based conversion ----
+  return await convertViaJsParagraphs(base64);
 }
 
 // ============================================================
-// PDF → DOCX conversion with advanced formatting
+// Primary: Convert PDF → DOCX using Python pdf2docx
 // ============================================================
-async function extractAndConvertToDocx(base64) {
+async function convertViaPdf2docx(base64) {
+  return new Promise((resolve) => {
+    // Find the Python bridge script relative to this file
+    const scriptDir = path.resolve(__dirname, '..', '..', 'scripts');
+    const pythonScript = path.join(scriptDir, 'pdf2docx.py');
+
+    if (!fs.existsSync(pythonScript)) {
+      resolve({ success: false, error: 'Python bridge script not found at: ' + pythonScript });
+      return;
+    }
+
+    // Write PDF to temp file
+    const tmpDir = os.tmpdir();
+    const tempPdfPath = path.join(tmpDir, `smartpdf_convert_${Date.now()}.pdf`);
+    const tempDocxPath = path.join(tmpDir, `smartpdf_convert_${Date.now()}.docx`);
+
+    try {
+      const pdfBuffer = Buffer.from(base64, 'base64');
+      fs.writeFileSync(tempPdfPath, pdfBuffer);
+    } catch (err) {
+      resolve({ success: false, error: 'Failed to write temp PDF: ' + err.message });
+      return;
+    }
+
+    // Find python3 executable
+    const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
+
+    try {
+      const result = spawnSync(pythonCmd, [pythonScript, tempPdfPath, tempDocxPath], {
+        timeout: 120000, // 2 minute timeout for large PDFs
+        encoding: 'utf-8',
+      });
+
+      // Clean up temp PDF
+      try { fs.unlinkSync(tempPdfPath); } catch (_) {}
+
+      if (result.error) {
+        // Clean up any partial docx
+        try { fs.unlinkSync(tempDocxPath); } catch (_) {}
+        resolve({ success: false, error: 'Python spawn error: ' + result.error.message });
+        return;
+      }
+
+      if (result.status !== 0) {
+        try { fs.unlinkSync(tempDocxPath); } catch (_) {}
+        const stderrMsg = (result.stderr || '').trim();
+        resolve({ success: false, error: 'Python pdf2docx failed (exit ' + result.status + '): ' + stderrMsg });
+        return;
+      }
+
+      // Read the generated DOCX
+      if (!fs.existsSync(tempDocxPath)) {
+        resolve({ success: false, error: 'Python script completed but no DOCX file was produced' });
+        return;
+      }
+
+      const docxBuffer = fs.readFileSync(tempDocxPath);
+      try { fs.unlinkSync(tempDocxPath); } catch (_) {}
+
+      resolve({ success: true, data: docxBuffer });
+    } catch (err) {
+      try { fs.unlinkSync(tempPdfPath); } catch (_) {}
+      try { fs.unlinkSync(tempDocxPath); } catch (_) {}
+      resolve({ success: false, error: 'Python bridge error: ' + err.message });
+    }
+  });
+}
+
+// ============================================================
+// Fallback: PDF → DOCX using JS paragraphs (if Python unavailable)
+// ============================================================
+async function convertViaJsParagraphs(base64) {
   const extractResult = await extractTextFromPdf(base64);
   if (!extractResult.success) return extractResult;
 
-  // Re-extract with position info for advanced analysis
   const pdfBytes = Buffer.from(base64, 'base64');
   const pdfDoc = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
   const totalPages = pdfDoc.numPages;
 
-  const sections = [];
+  const docxChildren = [];
 
   for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
     const page = await pdfDoc.getPage(pageNum);
     const textContent = await page.getTextContent();
     const viewport = page.getViewport({ scale: 1 });
+    const pageWidth = viewport.width;
+    const pageHeight = viewport.height;
 
     const items = textContent.items.map(item => ({
       text: item.str,
       x: Math.round(item.transform[4] * 100) / 100,
-      y: Math.round((viewport.height - item.transform[5]) * 100) / 100,
+      y: Math.round((pageHeight - item.transform[5]) * 100) / 100,
       width: Math.round(item.width * 100) / 100,
-      fontSize: Math.round(item.fontSize * 10) / 10,
+      height: Math.round(item.height * 100) / 100,
+      fontSize: Math.round((item.fontSize || 10) * 10) / 10,
       fontName: item.fontName || '',
+      isBold: (item.fontName || '').toLowerCase().includes('bold'),
+      isItalic: (item.fontName || '').toLowerCase().includes('italic') || (item.fontName || '').toLowerCase().includes('oblique'),
     }));
 
-    // Calculate average font size for heading detection
-    const fontSizes = items.filter(it => it.fontSize > 0).map(it => it.fontSize);
+    if (items.length === 0) continue;
+
+    // Group text items into lines by y-position
+    const lineThreshold = 3;
+    const rawLines = [];
+    const sortedByY = [...items].sort((a, b) => a.y - b.y);
+
+    let currentLine = { y: sortedByY[0].y, items: [sortedByY[0]], maxFontSize: sortedByY[0].fontSize };
+    for (let i = 1; i < sortedByY.length; i++) {
+      const item = sortedByY[i];
+      if (Math.abs(item.y - currentLine.y) <= lineThreshold) {
+        currentLine.items.push(item);
+        currentLine.y = Math.round((currentLine.y + item.y) / 2 * 100) / 100;
+        if (item.fontSize > currentLine.maxFontSize) currentLine.maxFontSize = item.fontSize;
+      } else {
+        rawLines.push(currentLine);
+        currentLine = { y: item.y, items: [item], maxFontSize: item.fontSize };
+      }
+    }
+    rawLines.push(currentLine);
+
+    const lines = rawLines.map(rl => {
+      const sorted = [...rl.items].sort((a, b) => a.x - b.x);
+      const merged = [];
+      for (const item of sorted) {
+        if (!item.text) continue;
+        const last = merged[merged.length - 1];
+        const gapToLast = last ? (item.x - (last.x + last.width)) : Infinity;
+        if (last && gapToLast < 3) {
+          last.text += item.text;
+          last.width = (item.x + item.width) - last.x;
+          if (item.isBold) last.isBold = true;
+          if (item.isItalic) last.isItalic = true;
+          if (item.fontSize > last.fontSize) last.fontSize = item.fontSize;
+        } else {
+          merged.push({ ...item });
+        }
+      }
+      const text = merged.map(it => it.text).join(' ').trim();
+      const firstItem = merged[0] || rl.items[0];
+      return {
+        y: rl.y, text, items: merged,
+        fontSize: rl.maxFontSize,
+        isBold: merged.some(it => it.isBold),
+        isItalic: merged.some(it => it.isItalic),
+        startX: firstItem ? firstItem.x : 0,
+        endX: merged.length > 0 ? merged[merged.length - 1].x + merged[merged.length - 1].width : 0,
+      };
+    }).filter(l => l.text.length > 0);
+
+    if (lines.length === 0) continue;
+
+    const fontSizes = lines.map(l => l.fontSize);
     const avgFontSize = fontSizes.length > 0
-      ? fontSizes.reduce((s, v) => s + v, 0) / fontSizes.length
-      : 11;
+      ? fontSizes.reduce((s, v) => s + v, 0) / fontSizes.length : 11;
 
-    // Detect tables
-    const table = detectTables(items, viewport.width);
+    const lineGaps = [];
+    for (let i = 1; i < lines.length; i++) {
+      const gap = lines[i].y - lines[i - 1].y;
+      if (gap > 0) lineGaps.push(gap);
+    }
+    const typicalLineGap = lineGaps.length > 0
+      ? lineGaps.sort((a, b) => a - b)[Math.floor(lineGaps.length / 2)] : avgFontSize * 1.4;
+    const paraGapThreshold = Math.max(typicalLineGap * 1.8, avgFontSize * 2.5);
 
-    if (table && table.rows.length >= 2) {
-      // Create a DOCX table
-      const docxTable = createDocxTable(table);
-      sections.push(docxTable);
-      sections.push(new Paragraph({ spacing: { after: 200 }, children: [] }));
-    } else {
-      // Create paragraphs with heading detection
-      const children = [];
-      let currentParagraphTexts = [];
-
-      // Group items by line (y-position)
-      const lineThreshold = 5;
-      const lines = [];
-      const sortedItems = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
-
-      let currentLine = { y: items.length > 0 ? sortedItems[0].y : 0, items: [] };
-      for (let i = 0; i < sortedItems.length; i++) {
-        const item = sortedItems[i];
-        if (Math.abs(item.y - currentLine.y) <= lineThreshold) {
-          currentLine.items.push(item);
-          currentLine.y = (currentLine.y * (currentLine.items.length - 1) + item.y) / currentLine.items.length;
+    const paragraphs = [];
+    let currentPara = { lines: [] };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const prevLine = i > 0 ? lines[i - 1] : null;
+      if (prevLine) {
+        const gap = line.y - prevLine.y;
+        if (gap > paraGapThreshold) {
+          if (currentPara.lines.length > 0) paragraphs.push(currentPara);
+          currentPara = { lines: [line] };
         } else {
-          if (currentLine.items.length > 0) lines.push(currentLine);
-          currentLine = { y: item.y, items: [item] };
+          currentPara.lines.push(line);
         }
+      } else {
+        currentPara.lines.push(line);
       }
-      if (currentLine.items.length > 0) lines.push(currentLine);
+    }
+    if (currentPara.lines.length > 0) paragraphs.push(currentPara);
 
-      lines.forEach((line) => {
-        const lineText = line.items.map(it => it.text).join(' ').trim();
-        if (!lineText) {
-          // Empty line = paragraph break
-          if (currentParagraphTexts.length > 0) {
-            children.push(createParagraph(currentParagraphTexts, avgFontSize));
-            currentParagraphTexts = [];
+    for (const para of paragraphs) {
+      const firstLine = para.lines[0];
+      const paraFontSize = para.lines.reduce((s, l) => s + l.fontSize, 0) / para.lines.length;
+      const headingLevel = detectHeadingFromLine(firstLine, avgFontSize);
+
+      if (headingLevel) {
+        docxChildren.push(new Paragraph({
+          heading: headingLevel,
+          spacing: { before: 360, after: 120, line: 240 },
+          children: [
+            new TextRun({
+              text: firstLine.text, bold: true,
+              size: Math.round(firstLine.fontSize * 2), font: 'Calibri',
+            }),
+          ],
+        }));
+        if (para.lines.length > 1) {
+          const bodyText = para.lines.slice(1).map(l => l.text).join(' ');
+          if (bodyText.trim()) {
+            docxChildren.push(createParagraphFromText(bodyText, paraFontSize, false, false, firstLine.startX, pageWidth));
           }
-          return;
         }
-
-        // Check if first item in line is a heading
-        const firstItem = line.items[0];
-        const headingLevel = detectHeadingLevel(firstItem, avgFontSize);
-
-        if (headingLevel) {
-          // Flush any pending paragraph
-          if (currentParagraphTexts.length > 0) {
-            children.push(createParagraph(currentParagraphTexts, avgFontSize));
-            currentParagraphTexts = [];
-          }
-          children.push(new Paragraph({
-            heading: headingLevel,
-            spacing: { before: 240, after: 120 },
-            children: [
-              new TextRun({
-                text: lineText,
-                bold: true,
-                size: firstItem.fontSize * 2 || 24,
-              }),
-            ],
-          }));
-        } else {
-          currentParagraphTexts.push({
-            text: lineText,
-            isBold: line.items.length === 1 && line.items[0].text.trim().length > 0,
-          });
-        }
-      });
-
-      // Flush remaining paragraph
-      if (currentParagraphTexts.length > 0) {
-        children.push(createParagraph(currentParagraphTexts, avgFontSize));
-      }
-
-      if (children.length > 0) {
-        sections.push(...children);
+      } else {
+        const fullText = para.lines.map(l => l.text).join(' ').trim();
+        if (!fullText) continue;
+        const alignment = detectAlignment(para.lines[0].startX, para.lines[para.lines.length - 1].endX, pageWidth);
+        const isBold = para.lines.every(l => l.isBold) && para.lines.length === 1 && fullText.length < 120;
+        const isItalic = para.lines.some(l => l.isItalic);
+        docxChildren.push(createParagraphFromText(fullText, paraFontSize, isBold, isItalic, para.lines[0].startX, pageWidth, alignment));
       }
     }
 
-    // Page break between pages (except last)
     if (pageNum < totalPages) {
-      sections.push(new Paragraph({
-        children: [new PageBreak()],
-      }));
+      docxChildren.push(new Paragraph({ children: [new PageBreak()] }));
     }
   }
 
@@ -517,12 +625,8 @@ async function extractAndConvertToDocx(base64) {
     title: 'Converted from PDF',
     description: 'Generated by SmartPDF',
     sections: [{
-      properties: {
-        page: {
-          margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 }, // 1 inch margins
-        },
-      },
-      children: sections,
+      properties: { page: { margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+      children: docxChildren,
     }],
   });
 
@@ -530,60 +634,149 @@ async function extractAndConvertToDocx(base64) {
   return { success: true, data: buffer };
 }
 
-function createParagraph(textRuns, avgFontSize) {
-  const children = textRuns.map(tr => {
-    const isLarge = tr.text.length > 0;
-    return new TextRun({
-      text: tr.text,
-      size: Math.round(avgFontSize * 2) || 22,
-      bold: tr.isBold || false,
-    });
-  });
-  return new Paragraph({
-    spacing: { after: 120, line: 276 },
-    children,
-  });
+// ============================================================
+// Determine if a line is a heading based on font size & bold
+// ============================================================
+function detectHeadingFromLine(line, avgFontSize) {
+  if (!line || !line.fontSize) return null;
+  const ratio = line.fontSize / (avgFontSize || 11);
+  if (ratio >= 2.0) return HeadingLevel.HEADING_1;
+  if (ratio >= 1.6 && line.isBold) return HeadingLevel.HEADING_2;
+  if (ratio >= 1.35 && line.isBold) return HeadingLevel.HEADING_3;
+  if (ratio >= 1.2 && line.isBold && line.text.length < 80) return HeadingLevel.HEADING_4;
+  return null;
 }
 
-function createDocxTable(tableData) {
-  const rows = [];
+// ============================================================
+// Detect paragraph alignment from x-position
+// ============================================================
+function detectAlignment(startX, endX, pageWidth) {
+  if (pageWidth <= 0) return AlignmentType.LEFT;
+  // Account for typical page margins (~72pt = 1 inch for A4/Letter content area)
+  const contentLeft = 50;
+  const contentRight = pageWidth - 50;
+  const center = pageWidth / 2;
+  const textCenter = (startX + endX) / 2;
 
-  // Header row
-  if (tableData.headerRow) {
-    const headerCells = tableData.headerRow.map(cellText => {
-      return new TableCell({
-        children: [new Paragraph({
-          alignment: AlignmentType.CENTER,
-          children: [new TextRun({ text: cellText, bold: true, size: 20 })],
-        })],
-        shading: { type: ShadingType.SOLID, color: '#D9E2F3', fill: '#D9E2F3' },
-      });
-    });
-    rows.push(new TableRow({ children: headerCells }));
+  if (Math.abs(textCenter - center) < 30 && startX > contentLeft + 30) {
+    return AlignmentType.CENTER;
+  }
+  if (endX > contentRight - 20 && startX > contentLeft + 40) {
+    return AlignmentType.RIGHT;
+  }
+  return AlignmentType.LEFT;
+}
+
+// ============================================================
+// Create a clean DOCX paragraph from plain text
+// ============================================================
+function createParagraphFromText(text, fontSize, isBold, isItalic, startX, pageWidth, alignment) {
+  if (!alignment) {
+    alignment = detectAlignment(startX, 0, pageWidth);
   }
 
-  // Data rows
-  tableData.rows.forEach(rowData => {
-    const cells = rowData.map(cellText => {
-      return new TableCell({
-        children: [new Paragraph({
-          children: [new TextRun({ text: cellText, size: 20 })],
-        })],
-      });
-    });
-    rows.push(new TableRow({ children: cells }));
-  });
-
-  return new Table({
-    rows,
-    width: { size: 100, type: WidthType.PERCENTAGE },
+  const sizeInHalfPt = Math.round((fontSize || 11) * 2);
+  return new Paragraph({
+    alignment: alignment,
+    spacing: { after: 120, line: 276 },
+    children: [
+      new TextRun({
+        text: text,
+        size: sizeInHalfPt,
+        bold: isBold || false,
+        italics: isItalic || false,
+        font: 'Calibri',
+      }),
+    ],
   });
 }
 
 // ============================================================
 // PDF → XLSX conversion
+// PRIMARY: Uses Python pdf2xlsx bridge (openpyxl) for styled output
+//           with tables, bold, italic, borders, and colors preserved.
+// FALLBACK: Plain JS XLSX if Python is unavailable.
 // ============================================================
 async function extractAndConvertToXlsx(base64) {
+  // ---- Try Python pdf2xlsx bridge first ----
+  const pythonResult = await convertViaPdf2xlsx(base64);
+  if (pythonResult.success) return pythonResult;
+
+  console.log('[convert] Python pdf2xlsx unavailable, using JS fallback. Error:', pythonResult.error);
+
+  // ---- Fallback: JS plain table detection ----
+  return await convertViaJsXlsx(base64);
+}
+
+// ============================================================
+// Primary: Convert PDF → XLSX using Python pdf2xlsx
+// ============================================================
+async function convertViaPdf2xlsx(base64) {
+  return new Promise((resolve) => {
+    const scriptDir = path.resolve(__dirname, '..', '..', 'scripts');
+    const pythonScript = path.join(scriptDir, 'pdf2xlsx.py');
+
+    if (!fs.existsSync(pythonScript)) {
+      resolve({ success: false, error: 'Python bridge script not found at: ' + pythonScript });
+      return;
+    }
+
+    const tmpDir = os.tmpdir();
+    const tempPdfPath = path.join(tmpDir, `smartpdf_xlsx_${Date.now()}.pdf`);
+    const tempXlsxPath = path.join(tmpDir, `smartpdf_xlsx_${Date.now()}.xlsx`);
+
+    try {
+      const pdfBuffer = Buffer.from(base64, 'base64');
+      fs.writeFileSync(tempPdfPath, pdfBuffer);
+    } catch (err) {
+      resolve({ success: false, error: 'Failed to write temp PDF: ' + err.message });
+      return;
+    }
+
+    const pythonCmd = process.platform === 'win32' ? 'python' : 'python3';
+
+    try {
+      const result = spawnSync(pythonCmd, [pythonScript, tempPdfPath, tempXlsxPath], {
+        timeout: 120000,
+        encoding: 'utf-8',
+      });
+
+      try { fs.unlinkSync(tempPdfPath); } catch (_) {}
+
+      if (result.error) {
+        try { fs.unlinkSync(tempXlsxPath); } catch (_) {}
+        resolve({ success: false, error: 'Python spawn error: ' + result.error.message });
+        return;
+      }
+
+      if (result.status !== 0) {
+        try { fs.unlinkSync(tempXlsxPath); } catch (_) {}
+        const stderrMsg = (result.stderr || '').trim();
+        resolve({ success: false, error: 'Python pdf2xlsx failed (exit ' + result.status + '): ' + stderrMsg });
+        return;
+      }
+
+      if (!fs.existsSync(tempXlsxPath)) {
+        resolve({ success: false, error: 'Python script completed but no XLSX file was produced' });
+        return;
+      }
+
+      const xlsxBuffer = fs.readFileSync(tempXlsxPath);
+      try { fs.unlinkSync(tempXlsxPath); } catch (_) {}
+
+      resolve({ success: true, data: xlsxBuffer });
+    } catch (err) {
+      try { fs.unlinkSync(tempPdfPath); } catch (_) {}
+      try { fs.unlinkSync(tempXlsxPath); } catch (_) {}
+      resolve({ success: false, error: 'Python bridge error: ' + err.message });
+    }
+  });
+}
+
+// ============================================================
+// Fallback: PDF → XLSX using JS table detection (no styling)
+// ============================================================
+async function convertViaJsXlsx(base64) {
   const pdfBytes = Buffer.from(base64, 'base64');
   const pdfDoc = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
   const totalPages = pdfDoc.numPages;
@@ -602,49 +795,27 @@ async function extractAndConvertToXlsx(base64) {
       width: Math.round(item.width * 100) / 100,
     }));
 
-    // Try to detect tables first
     const table = detectTables(items, viewport.width);
 
     if (table && table.rows.length >= 2) {
       const sheetData = [];
-      if (table.headerRow) {
-        sheetData.push(table.headerRow);
-      }
+      if (table.headerRow) sheetData.push(table.headerRow);
       table.rows.forEach(row => sheetData.push(row));
       const sheetName = `Page ${pageNum}`;
       const ws = XLSX.utils.aoa_to_sheet(sheetData);
 
-      // Auto-fit column widths
       const colWidths = table.columns.map((col, i) => {
-        const maxLen = sheetData.reduce((max, row) => {
-          const cell = row[i] || '';
-          return Math.max(max, String(cell).length);
-        }, 10);
+        const maxLen = sheetData.reduce((max, row) => Math.max(max, String(row[i] || '').length), 10);
         return { wch: Math.min(maxLen + 2, 50) };
       });
       ws['!cols'] = colWidths;
 
       XLSX.utils.book_append_sheet(workbook, ws, sheetName);
     } else if (items.length > 0) {
-      // No table detected: put text in column A
-      const lines = [];
-      let currentLine = '';
       const sortedItems = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
-      sortedItems.forEach(item => {
-        if (item.text.trim()) {
-          currentLine += (currentLine ? ' ' : '') + item.text.trim();
-        }
-      });
-      if (currentLine) {
-        lines.push([currentLine]);
-      } else {
-        // One row per text item
-        sortedItems.forEach(item => {
-          if (item.text.trim()) {
-            lines.push([item.text.trim()]);
-          }
-        });
-      }
+      const lines = sortedItems
+        .filter(it => it.text.trim())
+        .map(it => [it.text.trim()]);
 
       if (lines.length > 0) {
         const sheetName = `Page ${pageNum}`;
@@ -655,7 +826,6 @@ async function extractAndConvertToXlsx(base64) {
     }
   }
 
-  // If no sheets were created, create a default one with raw text
   if (workbook.SheetNames.length === 0) {
     const txtResult = await extractTextFromPdf(base64);
     if (txtResult.success) {
