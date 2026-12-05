@@ -412,6 +412,54 @@ button {
 .btn-success:hover { background: #2d8f47; }
 .btn-success:disabled { background: #a8d8b5; cursor: not-allowed; }
 
+/* ============================================================
+   Sidebar Save Bar — prominent, always-visible save action
+   Sits sticky at the top of .feature-sidebar so the save
+   button is never hidden inside the PDF viewer toolbar.
+   ============================================================ */
+.sidebar-save-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  /* Cancel the sidebar's 16px padding so the bar spans edge-to-edge */
+  margin: -16px -16px 16px -16px;
+  padding: 12px 16px 10px 16px;
+  background: #fff;
+  border-bottom: 1px solid #dadce0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.btn-save-block {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 14px;
+  border-radius: 6px;
+}
+
+.sidebar-save-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+  color: #888;
+}
+
+/* Show the "ready" message only once the save button becomes enabled */
+.sidebar-save-hint .hint-ready { display: none; }
+.sidebar-save-bar:has(.btn-save-block:not(:disabled)) .hint-pending { display: none; }
+.sidebar-save-bar:has(.btn-save-block:not(:disabled)) .hint-ready {
+  display: inline;
+  color: #1e8e3e;
+  font-weight: 600;
+}
+
+/* Hide the save bar when the sidebar is collapsed (zero width) */
+.feature-sidebar.collapsed .sidebar-save-bar { display: none; }
+
 .btn-danger {
   background: #ea4335;
   color: white;

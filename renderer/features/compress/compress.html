@@ -17,7 +17,6 @@
         <button id="compress-openPdfBtn" class="btn-primary">📄 Open PDF</button>
         <span id="compress-fileName" class="file-name"></span>
         <div class="spacer"></div>
-        <button id="compress-savePdfBtn" class="btn-success" disabled>💾 Save Compressed PDF</button>
       </div>
       <!-- Continuous scroll container rendered by shared ContinuousPdfViewer -->
       <div class="pdf-pages-scroll" id="compress-pdfPagesScroll"></div>
@@ -43,6 +42,16 @@
         <path d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z"/>
       </svg>
     </button>
+
+    <!-- Prominent Save Action — always visible at top of sidebar -->
+    <div class="sidebar-save-bar">
+      <button id="compress-savePdfBtn" class="btn-success btn-save-block" disabled>💾 Save Compressed PDF</button>
+      <div class="sidebar-save-hint">
+        <span class="hint-pending">Run “Compress” first, then save from here</span>
+        <span class="hint-ready">✔ Ready — click to choose where to save</span>
+      </div>
+    </div>
+
     <!-- Compression Profile -->
     <div class="section">
       <div class="section-title">🎯 Compression Profile</div>
@@ -164,7 +173,7 @@
       1. Open / Drop a PDF file<br>
       2. Select a compression profile<br>
       3. Click "Compress" to process<br>
-      4. Save your compressed PDF
+      4. Click the green <strong>Save Compressed PDF</strong> button at the top of this panel
     </div>
   </div>
 </div>

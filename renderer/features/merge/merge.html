@@ -19,7 +19,6 @@
       <div class="pdf-toolbar-inline">
         <span id="merge-previewFileName" class="file-name"></span>
         <div class="spacer"></div>
-        <button id="merge-savePdfBtn" class="btn-success" disabled>💾 Save Merged PDF</button>
       </div>
       <!-- Continuous scroll container for preview -->
       <div class="pdf-pages-scroll" id="merge-pdfPagesScroll"></div>
@@ -45,6 +44,15 @@
         <path d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z"/>
       </svg>
     </button>
+
+    <!-- Prominent Save Action — always visible at top of sidebar -->
+    <div class="sidebar-save-bar">
+      <button id="merge-savePdfBtn" class="btn-success btn-save-block" disabled>💾 Save Merged PDF</button>
+      <div class="sidebar-save-hint">
+        <span class="hint-pending">Click “Merge PDFs” first, then save from here</span>
+        <span class="hint-ready">✔ Ready — click to choose where to save</span>
+      </div>
+    </div>
 
     <!-- File List -->
     <div class="section">
@@ -112,7 +120,7 @@
       2. Select and reorder files in the list<br>
       3. Choose merge options<br>
       4. Click "Merge PDFs" to combine<br>
-      5. Save your merged PDF
+      5. Click the green <strong>Save Merged PDF</strong> button at the top of this panel
     </div>
   </div>
 </div>

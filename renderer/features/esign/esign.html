@@ -17,7 +17,6 @@
         <button id="esign-openPdfBtn" class="btn-primary">📄 Open PDF</button>
         <span id="esign-fileName" class="file-name"></span>
         <div class="spacer"></div>
-        <button id="esign-savePdfBtn" class="btn-success" disabled>💾 Save Signed PDF</button>
       </div>
       <div class="pdf-pages-scroll" id="esign-pdfPagesScroll" style="margin-top:12px"></div>
       <div class="page-info" id="esign-pageInfoBottom"></div>
@@ -31,6 +30,16 @@
         <path d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z"/>
       </svg>
     </button>
+
+    <!-- Prominent Save Action — always visible at top of sidebar -->
+    <div class="sidebar-save-bar">
+      <button id="esign-savePdfBtn" class="btn-success btn-save-block" disabled>💾 Save Signed PDF</button>
+      <div class="sidebar-save-hint">
+        <span class="hint-pending">Open a PDF, then save it from here</span>
+        <span class="hint-ready">✔ Ready — click to choose where to save</span>
+      </div>
+    </div>
+
     <!-- Image Signature -->
     <div class="section">
       <div class="section-title">🖼️ Image Signature</div>
@@ -68,7 +77,7 @@
       2. Add signature via image or draw<br>
       3. Click saved signature to place on PDF<br>
       4. Drag & resize signatures<br>
-      5. Save the signed PDF
+      5. Click the green <strong>Save Signed PDF</strong> button at the top of this panel
     </div>
   </div>
 </div>

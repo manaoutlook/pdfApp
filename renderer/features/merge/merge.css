@@ -329,24 +329,19 @@
   cursor: not-allowed;
 }
 
-/* ---- Save Button ---- */
+/* ---- Save Button (lives in the sidebar save bar) ----
+   Sizing/colors come from the shared .btn-success + .btn-save-block
+   classes so it matches Compress and eSign. Only tweaks that are
+   genuinely merge-specific belong here. */
 #merge-savePdfBtn {
-  background: #34a853;
-  color: #fff;
-  border: none;
   border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.2s;
-  padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
 }
 
 #merge-savePdfBtn:hover:not(:disabled) {
-  background: #2d9249;
+  background: #2d8f47;
 }
 
 #merge-savePdfBtn:disabled {
-  background: #c4c7cc;
+  background: #a8d8b5;
   cursor: not-allowed;
 }
