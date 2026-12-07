@@ -1,0 +1,23 @@
+def hello():
+    print("Hello World")
+
+class Product:
+    def __init__(self, sku, name, price):
+        self.sku = sku
+        self.name = name
+        self.price = price
+
+    def display(self):
+        print(f"SKU: {self.sku}")
+        print(f"Name: {self.name}")
+        print(f"Price: {self.price:,.2f}")
+
+products = [
+    Product("ABC001", "Wireless Mouse", 19.99),
+    Product("ABC002", "Mechanical Keyboard", 89.99),
+    Product("ABC003", "USB-C Hub", 45.50)
+]
+
+for product in products:
+    product.display()
+    print("-" * 40)

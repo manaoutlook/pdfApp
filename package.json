@@ -5,6 +5,11 @@
   "main": "main/main.js",
   "scripts": {
     "start": "electron .",
+    "test:fixtures": "node tests/lib/corpus.js",
+    "test:headless": "node tests/run-headless.js",
+    "test:electron": "electron tests/run-electron.js",
+    "test:packaging": "node tests/verify-packaging.js",
+    "test:all": "node tests/run-headless.js && electron tests/run-electron.js",
     "pack": "electron-builder --dir",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac --dir && bash scripts/postbuild-macos.sh dist/mac-arm64/SmartPDF.app && bash scripts/postbuild-macos.sh dist/mac/SmartPDF.app && echo '--- Build complete ---'",
@@ -137,8 +142,10 @@
     "canvas": "^3.2.3",
     "docx": "^9.7.1",
     "mammoth": "^1.12.0",
+    "officecrypto-tool": "^0.0.19",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "2.13.216",
+    "word-extractor": "^1.0.4",
     "xlsx": "^0.18.5"
   }
 }

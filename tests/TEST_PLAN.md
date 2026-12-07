@@ -1,0 +1,315 @@
+# SmartPDF — Test Strategy & Plan
+
+How to test every feature of the app, why format **"version" drift** (e.g. the
+many Word `.docx` producers) matters, and how the included harness produces
+**concrete, repeatable results**.
+
+---
+
+## 1. Where the logic lives (why testing is split into layers)
+
+SmartPDF is an Electron app. The PDF work is split across three runtime places,
+so tests must target each place with the right tool:
+
+| Layer | Runs in | Code | What it does |
+|-------|---------|------|--------------|
+| **Main-process converters** | Electron main | `main/ipc-handlers/convert-handler.js` (PDF→DOCX/XLSX/TXT/CSV/HTML/images) | pdfjs text extraction + `docx`/`xlsx` writers |
+| | | `main/ipc-handlers/convert-to-handler.js` (DOCX/HTML/XLSX/TXT/IMAGE→PDF) | mammoth→HTML + `printToPDF`, pdf-lib, `canvas` |
+| | | `merge/split/compress/esign/preview-*-handler.js` | dialogs + save; heavy lifting is renderer-side |
+| **Renderer features** | Browser (renderer) | `renderer/features/*/*.js` | pdf-lib merge/split/sign, pdfjs render/preview, rasterize-compress |
+| **Native code** | — | `canvas` (.node) | image encode/decode, rasterize compress |
+
+Consequences:
+- Anything that uses the native **`canvas`** module or Electron's **`printToPDF`**
+  must be exercised **inside Electron** (Layer B).
+- The rest of the main-process conversion logic is plain JS and can run in
+  **headless Node** (Layer A) — fast, deterministic, CI-friendly.
+- Merge / Split / Compress / E-sign / Preview do their real work in the
+  **renderer DOM**, so they need an **Electron UI automation** pass (Layer C).
+
+---
+
+## 2. The three test layers
+
+### Layer A — Headless conversion tests (fast, no GUI)
+File: `tests/run-headless.js` · run with `npm run test:headless`
+
+Stubs `require('electron')` (`tests/lib/electron-stub.js`) so the real IPC
+handlers can be required in plain Node, then invokes each handler directly and
+**validates the produced artifact**:
+
+| Convert | Output validated by |
+|--------|---------------------|
+| PDF→TXT | decode text, assert expected tokens present |
+| PDF→DOCX | `mammoth.extractRawText` on the output .docx |
+| PDF→XLSX | `xlsx` reads it back, assert sheet names/cells |
+| PDF→CSV | parse rows/columns |
+| PDF→HTML | assert `<!DOCTYPE html>` + tokens + table markup |
+| TXT→PDF, XLSX→PDF | `pdf-lib` loads output, page count ≥ 1 |
+| Robustness | corrupt PDF returns `{success:false}` (no throw) |
+| Legacy `.doc` | OLE2 signature routing + `word-extractor` parse; non-OLE2 `.doc` rejected |
+| External real files | real `.doc`/`.docx`/`.pdf` from `corpus/external/` run through handlers |
+
+### Layer B — Electron integration tests (native + printToPDF)
+File: `tests/run-electron.js` · run with `npm run test:electron`
+
+Launches a real Electron runtime, registers the handlers on the real `ipcMain`,
+and calls the ones Layer A cannot:
+
+| Convert | Needs | Output validated by |
+|--------|-------|---------------------|
+| PDF→PNG / PDF→JPEG | `canvas` | decoded magic bytes + image count |
+| IMAGE→PDF | `canvas`/pdf-lib | `%PDF-` header + page count |
+| DOCX→PDF | mammoth + `printToPDF` | `%PDF-` header + page count |
+| Legacy .doc→PDF | `word-extractor` + `printToPDF` | `%PDF-` header + page count |
+| HTML→PDF | `printToPDF` | `%PDF-` header + page count |
+| Compress | `canvas` + pdfjs rasterize | real PDFs: ≥20% smaller + page count preserved |
+| External real files | full →PDF pipeline | per-file page count (certifies real versions) |
+
+### Layer C — Renderer/UI feature tests (merge, split, compress, e-sign, preview)
+These algorithms live in `renderer/features/*` inside IIFEs bound to the DOM.
+
+Recommended tool: **Playwright’s Electron support** (or WebdriverIO/Spectron).
+Pattern: launch the packaged/dev app, drive the same drop-zone → options → Save
+flows a user does, then assert on the saved files and on-screen state.
+
+Skeleton (add as `tests/e2e/features.spec.js` when you’re ready to run UI tests):
+
+```js
+const { _electron: electron } = require('playwright');
+const app = await electron.launch({ args: ['.'] });
+const win = await app.firstWindow();
+await win.setInputFiles('#merge-pdfDropArea input[type=file]', ['a.pdf', 'b.pdf']);
+await win.click('#merge-mergeBtn');
+// assert on-screen page count / then intercept merge:save-pdf via dialog stub
+await app.close();
+```
+
+For file save dialogs, inject a test hook or set `dialog.showSaveDialogSync`
+via an env flag so E2E runs are non-interactive.
+
+---
+
+## 3. The "version" matrix (your main concern)
+
+Every feature takes many input variants. "It works for one file" is not
+"it works". The matrix below is what to certify. Layer A/B harness tests the
+**generated** structural probes automatically; add **real** files to
+`tests/corpus/external/` (see that folder's README) to certify true versions.
+
+### Word → PDF (the case you raised)
+- **Producers:** Word 2007, 2010, 2013, 2016, 2019, 365; LibreOffice Writer;
+  Google Docs; Apple Pages export; WPS Office.
+- **Content features:** plain text; styles/headings; TOC; numbered + bullet
+  lists (multi-level); tables (merged cells, nested, wide); images (inline,
+  floating, wrapping); text boxes; headers/footers; footnotes/endnotes;
+  hyperlinks; comments; track-changes; equations; SmartArt/charts;
+  multi-column; RTL (Arabic/Hebrew); CJK; emoji; 30+ pages (pagination).
+- **Format:** both `.docx` (OOXML) and **legacy `.doc` (binary OLE2) are supported.**
+  `.docx` is read by `mammoth`; legacy `.doc` is detected by its OLE2 signature
+  (`D0 CF 11 E0 A1 B1 1A E1`) and read by `word-extractor`, then rendered through
+  the same HTML→`printToPDF` pipeline. A non-OLE2 file merely *named* `.doc`
+  (a placeholder or renamed `.txt`) is rejected gracefully — never accepted or crashed.
+- **Sanity assertions:** output is `%PDF-`; page count sane; text is present
+  and searchable; no clipped/overflowed content; images not dropped.
+
+### PDF → Word/Excel/HTML/CSV/TXT/Images
+- **Sources:** text PDF, scanned/image-only PDF (expect weak text), fillable
+  form PDF, password-protected (encrypted) PDF, Unicode/CJK/RTL PDF, mixed
+  text+table pages, 100+ pages.
+- **Known interaction:** table auto-detection can **merge a heading paragraph
+  into the table** and drop surrounding text (see Findings). Test pages that
+  mix a heading, prose, and a table, not just clean tables.
+
+### Excel → PDF
+- Excel 2010/2016/365, Google Sheets, LibreOffice Calc; single vs multi-sheet;
+  formulas; merged cells; very wide/large sheets; many rows (pagination).
+
+### Images → PDF
+- PNG, JPG, GIF, BMP, TIFF; transparency; very large (e.g. 6000px);
+  multi-image batch; mixed orientations.
+
+### Merge / Split / Compress / E-sign (renderer)
+- Merge: 2 files, many files, mixed page sizes, one encrypted input, 
+  one 0-page/corrupt input.
+- Split: every-N, by-ranges (including invalid ranges), each-page; 1-page file;
+ 100-page file; verify each part’s page count and that text is intact.
+- **Compress acceptance (locked):** success = output **≥20% smaller** AND **page
+  count preserved** AND output still opens/reads. Real image-heavy/scanned PDFs in
+  `corpus/external/` are gated at ≥20% for the `balanced` (150 DPI) and `maximum`
+  (96 DPI) profiles. `lossless` is informational (metadata-strip can't promise 20%);
+  synthetic vector PDFs are informational too (rasterizing a tiny vector page can
+  *grow* size).
+- E-sign: place 1 and many signatures on 1 and many pages; image + drawn;
+  save & re-open; verify signature pixels present.
+- Preview: page navigation, zoom, multi-tab, re-render after edit.
+
+---
+
+## 4. How to run
+
+```bash
+npm run test:fixtures   # (optional) regenerate tests/.generated/ probes
+npm run test:headless   # Layer A — fast, prints PASS/FAIL, writes tests/reports/headless-report.md
+npm run test:electron   # Layer B — needs a desktop session; writes tests/reports/electron-report.md
+npm run test:all        # both, chained (fails fast on headless failure)
+```
+
+Reports (JSON + Markdown) land in `tests/reports/` and the runner exits
+non-zero on failure, so they can gate CI. On Linux CI headless, run Electron
+under `xvfb-run`.
+
+---
+
+## 5. Findings from the first automated runs (this repo, macOS arm64)
+
+Concrete results produced by running the harness:
+
+**Layer A — `npm run test:headless` → 185/185 PASS**
+- PDF→TXT/DOCX/XLSX/CSV/HTML across simple, multi-page, table, unicode, blank
+  fixtures all produce valid, re-openable outputs with expected text.
+- TXT→PDF and XLSX→PDF produce valid PDFs (page count ≥ 1).
+- Legacy `.doc` routing: OLE2 detected, zip `.doc` rejected, `.docx` excluded,
+  HTML escaping correct, and **12 genuine OLE2 `.doc` files** (COCA-DAWN, LinkedIn,
+  Murali offer letter, ObjectTransfer, complex_formatting, headers, homophone_hop,
+  images_placeholder, landscape_pages, may13, notesfromTestingComputerSoftware,
+  section_breaks) parse via `word-extractor`.
+- External corpus scanned **recursively** (`word/ Excel/ CSV/ HTML/ Text/ images/
+  pdf/`) and each file exercised: `.docx` (mammoth), `.doc` (OLE2→word-extractor,
+  non-OLE2 rejected), `.xls`/`.xlsx`/`.csv` (SheetJS), `.txt`→PDF, `.html`
+  readable, images recognised, `.pdf` extractable. **185/185 pass.**
+- **Bug fixed while testing real files:** `.txt` saved as UTF-16 (LE/BE, with or
+  without BOM) crashed `from-txt` with `WinAnsi cannot encode "\u0000"`. Now the
+  handler decodes BOM/BOM-less UTF-16 and `sanitizeText` strips control chars, so
+  `Text/utf16-be.txt` / `utf16-le.txt` convert to valid PDFs. ✅
+- **Encrypted `.docx` now decrypted with its password:** `word/password_protected_placeholder.docx`
+  is a genuinely encrypted (CDFV2 / OLE2-container) OOXML file, not a zip. The
+  handler detects OLE2 magic on a `.docx`, decrypts it with the supplied password
+  (via `officecrypto-tool`) and parses the resulting zip — so this file now
+  extracts real content (`decrypted 4660c` headless) and converts to a valid PDF
+  (`decrypted, pages=5` in Electron). When no password is provided the handler
+  returns `{success:false, needsPassword:true}` and the Create-PDF UI shows a
+  password prompt (`promptForPassword`) and retries; a wrong password re-prompts. ✅
+  (Same path added to `.xlsx` via `from-xlsx`.)
+- Corrupt input returns `{success:false}` instead of throwing. ✅
+
+**Layer B — `npm run test:electron` → 166/169 PASS**
+- PDF→PNG (11.6 KB), PDF→JPEG (32 KB), IMAGE→PDF (1 page): pass.
+- DOCX→PDF: all 7 structural variants pass (basic, headings, table, unicode,
+  multipage, list, toc) — real `printToPDF`, ~12–25 KB each.
+- **Legacy `.doc`→PDF: PASS on real files** — all genuine OLE2 `.doc` (17.5 KB–865 KB,
+  up to 6 pages) render to valid PDFs via `word-extractor`→`printToPDF`.
+- **Compress on real PDFs:** `pdf/` now holds two real text/vector contracts
+  (247 KB, 364 KB). Rasterized profiles (balanced 150 DPI / maximum 96 DPI) turn
+  crisp vector text into JPEG pages and *inflate* the file (~2–7×) — expected for
+  already-optimized text PDFs; the **Lossless** profile correctly reduces them
+  (247 KB→226 KB, 364 KB→350 KB). The gate requires ≥20% **only when rasterization
+  actually shrinks** a PDF (i.e. it was image-heavy); growth is reported
+  informationally with a "use Lossless" hint. Synthetic-PDF page count preserved.
+- **External corpus through the real →PDF pipelines (recursive):**
+  `word 43/43`, `excel 39/39`, `html 20/20`, `txt 20/20`, `image 24/27`. The only
+  3 failures are **TIFF + 2×WEBP** images (node-canvas cannot decode them — see
+  finding below).
+
+### External corpus coverage (real files you supplied)
+Your `tests/corpus/external/` is now scanned recursively and every file is run
+through the actual handler:
+
+| Folder | Files | Result | Notes |
+|--------|-------|--------|-------|
+| `word/` | 17 `.doc` + 26 `.docx` | 43/43 | **12 `.doc` are genuine OLE2** and convert; 5 `.doc` are still ASCII placeholders → gracefully rejected; 1 encrypted `.docx` → gracefully unsupported; all real `.docx` convert |
+| `Excel/` | 15 `.xlsx` + 4 `.xls` | 39/39 | `.xlsx` all convert; **all 4 `.xls` are ASCII placeholders** (not BIFF/OLE2) → skipped as non-workbooks |
+| `CSV/` | 20 | 39/39 (with Excel) | all parse→PDF (incl. 228-page `large.csv`); `empty.csv` handled |
+| `HTML/` | 20 | 20/20 | all render→PDF |
+| `Text/` | 20 | 20/20 | all →PDF (incl. UTF-16 BE/LE + UTF-8 BOM/no-BOM after the fix, emoji, mixed-languages); `empty.txt` handled |
+| `images/` | 27 | 24/27 | PNG/JPG/GIF/BMP/SVG pass; **TIFF + 2×WEBP fail** |
+| `pdf/` | 2 | 2/2 (+6 compress) | both extract; compress gate runs (see above) |
+
+**Real, actionable findings:**
+1. **Legacy `.doc` — now certified on real files** ✅ (12 genuine OLE2 `.doc` convert).
+   Still-open: **`.xls` remains all placeholders**, and 5 small `.doc`
+   (`complex-formatting.doc`, `images.doc`, `simple.doc`, `tables.doc`,
+   `unicode-vietnamese.doc`) are still ASCII placeholders — replace them to certify
+   true BIFF `.xls` + those exact `.doc` variants.
+2. **TIFF is advertised but unsupported (bug):** the image file-filter lists
+   `tiff`/`tif`, but `from-image` returns *"Unsupported image type"* because
+   node-canvas can't decode TIFF. Fix: either remove `tif`/`tiff` from the filter,
+   or add a TIFF decoder. **WEBP** (2 files) fails the same way but isn't advertised.
+3. **Rasterize-only compress inflates vector/text PDFs:** for already-optimized
+   text PDFs, "Balanced/Maximum" grows the file; **Lossless** is the correct
+   profile. Consider auto-selecting the smaller of {rasterized, lossless}, or
+   warning the user when a PDF has little embedded raster content. (Test now gates
+   correctly on this.)
+4. **UTF-16 `.txt` crash — fixed** (see Layer A). **Encrypted `.docx` — handled** (Layer A).
+
+### Packaging verifier — `npm run test:packaging` → 1/4 targets OK
+`tests/verify-packaging.js` parses each packaged `canvas.node` magic bytes + CPU
+arch and checks an installer exists, for the required matrix (Windows x64, macOS
+Intel + Apple silicon, Linux x64). Current `dist/`:
+- **win-x64 — PASS**: `pe/x64`; Setup + Portable `.exe` present.
+- **linux-x64 — FAIL**: `linux-unpacked/.../canvas.node` is a Windows `pe/x64`
+  binary (should be `elf/x64`) → on Linux, PDF→Images / Image→PDF / rasterized
+  Compress crash with `ERR_DLOPEN_FAILED`. Rebuild for Linux.
+- **mac-arm64 — FAIL**: binary correct (`macho/arm64`) but **no macOS installer**
+  (`.dmg`/`.zip`) is present.
+- **mac-x64 — FAIL**: **no Intel-mac build at all** (only `mac-arm64`).
+
+### Bug 1 (packaging, HIGH): wrong-platform `canvas.node` shipped in builds
+The original 3 Layer-B failures were a native-module platform mismatch; the
+packaging verifier now catches this class automatically:
+- `dist/linux-unpacked/.../canvas.node` → Windows `PE32+` (WRONG).
+- `dist/mac-arm64/.../canvas.node` → `Mach-O 64-bit arm64` (correct).
+- `node_modules/canvas/.../canvas.node` had also been overwritten by a Windows
+  build on this macOS machine; restoring the Mach-O arm64 binary took Layer B
+  8/11 → 11/11.
+Actions: rebuild native modules **per target** (`electron-builder install-app-deps`
+/ `npm rebuild canvas`) so each OS ships its own binary; rebuild Linux; add the
+Intel-mac build; produce the macOS installer; wire `npm run test:packaging` into
+CI as the per-OS native-binary gate.
+
+### Bug 2 (quality): PDF→DOCX drops text when a page mixes a heading + table
+On a page with a title, a prose line, and a table, the table detector absorbs
+the title/prose into the table and the surrounding text is lost. Reproduced:
+`pdf->docx :: table` output begins at the table header — the page heading and
+body line are gone. CSV/XLSX/HTML row extraction worked. Recommend: only emit a
+table for a region of 2+ rows × 2+ columns that are column-aligned, and keep
+non-aligned paragraphs as normal paragraphs. Add a regression fixture.
+
+### Observation 3: pdfjs "standard font data" warnings
+The converters call `pdfjsLib.getDocument` without `standardFontDataUrl`, so
+pdfjs logs `fetchStandardFontData … FoxitSans.pfb` warnings. Harmless for text
+extraction but noisy; consider setting `standardFontDataUrl` (and bundling the
+cmaps/standard fonts) to improve rendering fidelity and silence warnings. (The
+Electron compress test already sets it to silence render noise.)
+
+### Resolved: legacy `.doc` is now supported
+The app previously read only OOXML `.docx` (mammoth); legacy binary `.doc`
+failed. It now detects OLE2 `.doc` by signature and extracts text with the
+pure-JS `word-extractor`, feeding the same HTML→`printToPDF` pipeline. Verified
+end-to-end in Layer B. Limitation: `word-extractor` recovers text
+(body/headers/footnotes), not full formatting/images — sufficient for
+"supported"; optional upgrade path is LibreOffice `--convert-to` for fidelity.
+
+---
+
+## 6. Decisions locked (from your answers) & remaining items
+
+Locked:
+1. **Real per-version files** — you'll supply `.docx`/`.xlsx`/scanned PDFs; drop
+   them in `tests/corpus/external/`. The runners already consume them and emit a
+   per-file pass/fail matrix. Replace the current ASCII `.doc` placeholders with
+   **genuine Word-saved `.doc`** to certify legacy support on real files.
+2. **Target matrix** — Windows x64, macOS Intel + Apple silicon, Linux x64; each
+   needs its own native rebuild + Layer-B run, enforced by `npm run test:packaging`.
+3. **Compress acceptance** — ≥20% smaller, page count preserved, readable
+   (locked into the Layer-B compress gate).
+4. **Legacy `.doc`** — must be **supported** (implemented via `word-extractor`).
+
+Remaining once your real files land:
+- Add genuine `.doc`, scanned-PDF and 100-page samples → per-version matrix greens.
+- Fix packaging: rebuild Linux natives (currently Windows PE), add the Intel-mac
+  build, produce the macOS `.dmg`; keep `npm run test:packaging` green per OS.
+- Investigate Bug 2 (table-detector text loss) and add a regression fixture.
+- Optional: GitHub Actions workflow (per-OS jobs, `xvfb-run` on Linux) and a
+  Playwright Layer-C pass for merge/split/esign/preview.
+

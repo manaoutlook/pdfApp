@@ -16,13 +16,85 @@ const { PDFDocument, rgb, StandardFonts, PageSizes } = require('pdf-lib');
 const mammoth = require('mammoth');
 const XLSX = require('xlsx');
 
+// ============================================================
+// Legacy .doc (Word 97-2003) helpers
+// .doc files are OLE2 compound documents, which mammoth cannot read.
+// We detect them by signature/extension and extract text with the
+// pure-JS `word-extractor` library, then render it through the same
+// HTML → printToPDF pipeline used for .docx.
+// ============================================================
+const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+const ZIP_MAGIC = Buffer.from([0x50, 0x4b]); // "PK" — OOXML (.docx) is a zip
+
+function looksLikeLegacyDoc(buffer, fileName) {
+  if (buffer && buffer.length >= 8 && buffer.slice(0, 8).equals(OLE2_MAGIC)) return true;
+  const lower = (fileName || '').toLowerCase();
+  // .doc that is *not* the OOXML zip form (guard against mislabelled .docx)
+  if (lower.endsWith('.doc') && buffer && !(buffer[0] === ZIP_MAGIC[0] && buffer[1] === ZIP_MAGIC[1])) {
+    return true;
+  }
+  return false;
+}
+
+// A password-protected .docx/.xlsx is an OOXML package wrapped in an OLE2
+// (Compound File) container with EncryptionInfo + EncryptedPackage streams —
+// a real .docx is always a plain zip. So "OLE2 magic on a modern extension"
+// means it is encrypted and needs a password.
+function isEncryptedOoxml(buffer, fileName) {
+  if (!buffer || buffer.length < 8 || !buffer.slice(0, 8).equals(OLE2_MAGIC)) return false;
+  const ext = path.extname((fileName || '').toLowerCase());
+  return ext === '.docx' || ext === '.xlsx';
+}
+
+// Decrypt an encrypted OOXML (.docx/.xlsx) buffer to its plain zip bytes.
+async function decryptOoxml(buffer, password) {
+  const officeCrypto = require('officecrypto-tool');
+  const decrypted = await officeCrypto.decrypt(buffer, { password });
+  return Buffer.from(decrypted);
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function textToHtml(text) {
+  return String(text || '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => (line.trim() === '' ? '<p>&nbsp;</p>' : '<p>' + escapeHtml(line) + '</p>'))
+    .join('\n');
+}
+
+async function extractLegacyDocHtml(buffer) {
+  const WordExtractor = require('word-extractor');
+  const extractor = new WordExtractor();
+  const doc = await extractor.extract(buffer);
+
+  const parts = [];
+  const body = doc.getBody();
+  if (body) parts.push(textToHtml(body));
+  try {
+    const headers = doc.getHeaders({ includeFooters: true });
+    if (headers) parts.push(textToHtml(headers));
+  } catch (e) { /* headers/footers optional */ }
+  try {
+    const footnotes = doc.getFootnotes();
+    if (footnotes) parts.push('<hr>', textToHtml(footnotes));
+  } catch (e) { /* footnotes optional */ }
+
+  return parts.join('\n');
+}
+
 function register(ipcMain) {
   // Open file dialog for supported input formats
   ipcMain.handle('convert-to:open-file', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     return openAndReadFile(win, [
-      { name: 'Supported Formats', extensions: ['docx', 'xlsx', 'xls', 'png', 'jpg', 'jpeg', 'bmp', 'gif', 'tiff', 'tif', 'txt', 'html', 'htm', 'csv'] },
-      { name: 'Word Documents', extensions: ['docx'] },
+      { name: 'Supported Formats', extensions: ['docx', 'doc', 'xlsx', 'xls', 'png', 'jpg', 'jpeg', 'bmp', 'gif', 'tiff', 'tif', 'txt', 'html', 'htm', 'csv'] },
+      { name: 'Word Documents', extensions: ['docx', 'doc'] },
       { name: 'Excel Workbooks', extensions: ['xlsx', 'xls'] },
       { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tiff', 'tif'] },
       { name: 'Text Files', extensions: ['txt'] },
@@ -64,7 +136,7 @@ function register(ipcMain) {
   ipcMain.handle('convert-to:detect-type', async (event, { filePath }) => {
     const ext = path.extname(filePath).toLowerCase();
     let type = 'unknown';
-    if (['.docx'].includes(ext)) type = 'docx';
+    if (['.docx', '.doc'].includes(ext)) type = 'docx';
     else if (['.xlsx', '.xls'].includes(ext)) type = 'xlsx';
     else if (['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tiff', '.tif'].includes(ext)) type = 'image';
     else if (['.txt'].includes(ext)) type = 'txt';
@@ -133,7 +205,7 @@ function register(ipcMain) {
   // ============================================================
   ipcMain.handle('convert-to:from-txt', async (event, { base64, fileName, pageSize, orientation, margin }) => {
     try {
-      const textContent = Buffer.from(base64, 'base64').toString('utf-8');
+      const textContent = decodeText(Buffer.from(base64, 'base64'));
       const pdfDoc = await PDFDocument.create();
       const font = await pdfDoc.embedFont(StandardFonts.Courier);
 
@@ -179,35 +251,64 @@ function register(ipcMain) {
   // ============================================================
   // Convert: DOCX → PDF (using mammoth HTML + Electron printToPDF)
   // ============================================================
-  ipcMain.handle('convert-to:from-docx', async (event, { base64, fileName, pageSize, orientation, margin }) => {
+  ipcMain.handle('convert-to:from-docx', async (event, { base64, fileName, pageSize, orientation, margin, password }) => {
     try {
-      const docxBuffer = Buffer.from(base64, 'base64');
+      let docxBuffer = Buffer.from(base64, 'base64');
 
-      // Use mammoth to convert DOCX to HTML with style mapping to preserve alignment
-      const options = {
-        buffer: docxBuffer,
-        styleMap: [
-          // Map paragraph styles to preserve alignment
-          "p[style-name='Title'] => p.title:fresh",
-          "p[style-name='Subtitle'] => p.subtitle:fresh",
-          "p[style-name='Heading 1'] => h1:fresh",
-          "p[style-name='Heading 2'] => h2:fresh",
-          "p[style-name='Heading 3'] => h3:fresh",
-          "p[style-name='Heading 4'] => h4:fresh",
-          "p[style-name='Heading 5'] => h5:fresh",
-          "p[style-name='Heading 6'] => h6:fresh",
-          "p[style-name='TOCHeading'] => p.toc-heading:fresh",
-          "p[style-name='TOC1'] => p.toc1:fresh",
-          "p[style-name='TOC2'] => p.toc2:fresh",
-          "p[style-name='TOC3'] => p.toc3:fresh",
-          "p[style-name='Normal'] => p:fresh",
-          // Preserve inline bold/italic
-          "r[style-name='Strong'] => strong",
-          "r[style-name='Emphasis'] => em",
-        ],
-      };
-      const result = await mammoth.convertToHtml(options);
-      const htmlContent = result.value;
+      // Password-protected OOXML (.docx) is an OLE2 container, not a zip.
+      // If a password is supplied, decrypt to a normal docx zip first;
+      // otherwise ask the caller (renderer) for one.
+      if (isEncryptedOoxml(docxBuffer, fileName)) {
+        if (!password) {
+          return {
+            success: false,
+            needsPassword: true,
+            error: 'This document is password-protected. A password is required to open it.',
+          };
+        }
+        try {
+          docxBuffer = await decryptOoxml(docxBuffer, password);
+        } catch (decErr) {
+          return {
+            success: false,
+            needsPassword: true,
+            error: 'Incorrect password for the protected document.',
+          };
+        }
+      }
+
+      // Legacy .doc (Word 97-2003 / OLE2) vs modern .docx (OOXML zip).
+      // mammoth can only parse .docx; legacy .doc is handled by word-extractor.
+      let htmlContent;
+      if (looksLikeLegacyDoc(docxBuffer, fileName)) {
+        htmlContent = await extractLegacyDocHtml(docxBuffer);
+      } else {
+        // Use mammoth to convert DOCX to HTML with style mapping to preserve alignment
+        const options = {
+          buffer: docxBuffer,
+          styleMap: [
+            // Map paragraph styles to preserve alignment
+            "p[style-name='Title'] => p.title:fresh",
+            "p[style-name='Subtitle'] => p.subtitle:fresh",
+            "p[style-name='Heading 1'] => h1:fresh",
+            "p[style-name='Heading 2'] => h2:fresh",
+            "p[style-name='Heading 3'] => h3:fresh",
+            "p[style-name='Heading 4'] => h4:fresh",
+            "p[style-name='Heading 5'] => h5:fresh",
+            "p[style-name='Heading 6'] => h6:fresh",
+            "p[style-name='TOCHeading'] => p.toc-heading:fresh",
+            "p[style-name='TOC1'] => p.toc1:fresh",
+            "p[style-name='TOC2'] => p.toc2:fresh",
+            "p[style-name='TOC3'] => p.toc3:fresh",
+            "p[style-name='Normal'] => p:fresh",
+            // Preserve inline bold/italic
+            "r[style-name='Strong'] => strong",
+            "r[style-name='Emphasis'] => em",
+          ],
+        };
+        const result = await mammoth.convertToHtml(options);
+        htmlContent = result.value;
+      }
 
       // Build a complete HTML document with print-friendly CSS
       const pageSizeCSS = getPageSizeCSS(pageSize || 'A4', orientation || 'portrait');
@@ -399,9 +500,31 @@ ${htmlContent}
   // ============================================================
   // Convert: XLSX/CSV → PDF
   // ============================================================
-  ipcMain.handle('convert-to:from-xlsx', async (event, { base64, fileName, pageSize, orientation, margin }) => {
+  ipcMain.handle('convert-to:from-xlsx', async (event, { base64, fileName, pageSize, orientation, margin, password }) => {
     try {
-      const workbook = XLSX.read(Buffer.from(base64, 'base64'), { type: 'buffer' });
+      let xlsxBuffer = Buffer.from(base64, 'base64');
+
+      // Password-protected .xlsx is an OLE2 container (not a zip); decrypt first.
+      if (isEncryptedOoxml(xlsxBuffer, fileName)) {
+        if (!password) {
+          return {
+            success: false,
+            needsPassword: true,
+            error: 'This workbook is password-protected. A password is required to open it.',
+          };
+        }
+        try {
+          xlsxBuffer = await decryptOoxml(xlsxBuffer, password);
+        } catch (decErr) {
+          return {
+            success: false,
+            needsPassword: true,
+            error: 'Incorrect password for the protected workbook.',
+          };
+        }
+      }
+
+      const workbook = XLSX.read(xlsxBuffer, { type: 'buffer' });
       const pdfDoc = await PDFDocument.create();
       const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
       const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -634,6 +757,47 @@ ${htmlContent}
 // Helper: Sanitize text to only include WinAnsi-encodable characters
 // Replaces common Unicode characters with ASCII equivalents
 // ============================================================
+// ============================================================
+// Helper: Decode a text buffer to a JS string, honouring BOMs and
+// sniffing BOM-less UTF-16 (common when .txt was saved by a Windows
+// app as "Unicode"). Falls back to UTF-8.
+// ============================================================
+function decodeText(buffer) {
+  if (!buffer || buffer.length === 0) return '';
+  // UTF-8 BOM
+  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+    return buffer.slice(3).toString('utf-8');
+  }
+  // UTF-16 LE BOM
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return buffer.slice(2).toString('utf16le');
+  }
+  // UTF-16 BE BOM → byte-swap then decode as LE
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const body = buffer.slice(2);
+    const swapped = Buffer.alloc(body.length);
+    for (let i = 0; i + 1 < body.length; i += 2) { swapped[i] = body[i + 1]; swapped[i + 1] = body[i]; }
+    return swapped.toString('utf16le');
+  }
+  // No BOM: sniff UTF-16 by counting NUL bytes in a sample.
+  const sample = buffer.slice(0, Math.min(buffer.length, 4096));
+  let evenNul = 0, oddNul = 0;
+  for (let i = 0; i < sample.length; i++) {
+    if (sample[i] === 0) { if (i % 2 === 0) evenNul++; else oddNul++; }
+  }
+  if (sample.length >= 4 && (evenNul + oddNul) > sample.length * 0.2) {
+    // NULs on even indices → big-endian (e.g. 00 55 00 54 = "UT").
+    if (evenNul >= oddNul) {
+      const even = buffer.length % 2 ? buffer.slice(0, buffer.length - 1) : buffer;
+      const swapped = Buffer.alloc(even.length);
+      for (let i = 0; i + 1 < even.length; i += 2) { swapped[i] = even[i + 1]; swapped[i + 1] = even[i]; }
+      return swapped.toString('utf16le');
+    }
+    return buffer.toString('utf16le');
+  }
+  return buffer.toString('utf-8');
+}
+
 function sanitizeText(text) {
   if (!text) return text;
   // Map common Unicode characters to their ASCII equivalents
@@ -697,6 +861,10 @@ function sanitizeText(text) {
     const code = ch.charCodeAt(0);
     if (charMap[ch] !== undefined) {
       result += charMap[ch];
+    } else if (code < 0x20 || code === 0x7f) {
+      // Control chars (incl. NUL from mis-decoded/binary text) — not WinAnsi
+      // encodable; replace with a space so conversion never throws.
+      result += ' ';
     } else if (code <= 0x7F || (code >= 0xA0 && code <= 0xFF)) {
       // ASCII (0x00-0x7F) or Latin-1 Supplement (0xA0-0xFF) — WinAnsi encodable
       result += ch;
@@ -779,4 +947,4 @@ function wrapText(text, charsPerLine) {
   return lines;
 }
 
-module.exports = { register };
+module.exports = { register, looksLikeLegacyDoc, textToHtml, extractLegacyDocHtml };

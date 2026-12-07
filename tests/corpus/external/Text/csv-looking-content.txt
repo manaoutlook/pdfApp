@@ -1,0 +1,21 @@
+ID,FirstName,LastName,Age,Gender,City,State,Country,Email,Phone,Department,Position,Salary,HireDate,Status
+1,John,Smith,30,Male,Ho Chi Minh City,HCMC,Vietnam,john.smith@example.com,+84-901-123-001,Sales,Manager,25000000,2022-01-15,Active
+2,Mary,Johnson,25,Female,Hanoi,Hanoi,Vietnam,mary.johnson@example.com,+84-901-123-002,Marketing,Executive,18000000,2023-03-10,Active
+3,David,Williams,35,Male,Da Nang,Da Nang,Vietnam,david.williams@example.com,+84-901-123-003,IT,Developer,28000000,2021-07-20,Active
+4,Susan,Brown,29,Female,Can Tho,Can Tho,Vietnam,susan.brown@example.com,+84-901-123-004,Finance,Accountant,22000000,2022-05-11,Active
+5,Michael,Jones,42,Male,Hai Phong,Hai Phong,Vietnam,michael.jones@example.com,+84-901-123-005,Operations,Director,45000000,2019-09-01,Active
+6,Linda,Garcia,31,Female,Nha Trang,Khanh Hoa,Vietnam,linda.garcia@example.com,+84-901-123-006,HR,Specialist,21000000,2020-11-12,Active
+7,Robert,Miller,28,Male,Vung Tau,Ba Ria-Vung Tau,Vietnam,robert.miller@example.com,+84-901-123-007,Engineering,Engineer,26000000,2024-02-18,Active
+8,Patricia,Davis,33,Female,Hue,Thua Thien Hue,Vietnam,patricia.davis@example.com,+84-901-123-008,Support,Supervisor,23000000,2021-08-23,Active
+9,James,Wilson,39,Male,Bien Hoa,Dong Nai,Vietnam,james.wilson@example.com,+84-901-123-009,Production,Manager,32000000,2018-06-14,Active
+10,Jennifer,Moore,27,Female,Phu Quoc,Kien Giang,Vietnam,jennifer.moore@example.com,+84-901-123-010,Customer Service,Representative,17000000,2025-01-05,Active
+11,William,Taylor,45,Male,Hanoi,Hanoi,Vietnam,william.taylor@example.com,+84-901-123-011,Executive,CEO,95000000,2015-04-01,Active
+12,Elizabeth,Anderson,36,Female,HCMC,HCMC,Vietnam,elizabeth.anderson@example.com,+84-901-123-012,Legal,Advisor,35000000,2019-07-09,Active
+13,Richard,Thomas,32,Male,Da Nang,Da Nang,Vietnam,richard.thomas@example.com,+84-901-123-013,IT,System Analyst,29000000,2020-10-16,Active
+14,Barbara,Jackson,26,Female,Hai Phong,Hai Phong,Vietnam,barbara.jackson@example.com,+84-901-123-014,Marketing,Coordinator,16000000,2024-06-21,Active
+15,Joseph,White,38,Male,Can Tho,Can Tho,Vietnam,joseph.white@example.com,+84-901-123-015,Sales,Regional Manager,33000000,2020-01-13,Active
+16,Maria,Harris,29,Female,Nha Trang,Khanh Hoa,Vietnam,maria.harris@example.com,+84-901-123-016,Finance,Analyst,24000000,2022-09-19,Active
+17,Thomas,Martin,41,Male,Hue,Thua Thien Hue,Vietnam,thomas.martin@example.com,+84-901-123-017,Operations,Supervisor,27000000,2019-12-12,Active
+18,Nancy,Thompson,34,Female,Vung Tau,Ba Ria-Vung Tau,Vietnam,nancy.thompson@example.com,+84-901-123-018,HR,Manager,31000000,2021-04-28,Active
+19,Charles,Martinez,37,Male,Bien Hoa,Dong Nai,Vietnam,charles.martinez@example.com,+84-901-123-019,Engineering,Senior Engineer,36000000,2018-11-07,Active
+20,Karen,Robinson,30,Female,HCMC,HCMC,Vietnam,karen.robinson@example.com,+84-901-123-020,Support,Team Lead,25000000,2023-07-15,Active

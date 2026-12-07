@@ -1,0 +1,97 @@
+!@#$%^&*()_+-=[]{}|;:",.<>/?`~
+
+SPECIAL CHARACTERS TEST PAGE
+
+Basic Symbols
+! " # $ % & ' ( ) * + , - . / : ; < = > ? @ [ \ ] ^ _ ` { | } ~
+
+Currency Symbols
+$ € £ ¥ ₹ ₫ ₽ ₩ ₪ ₱ ₴ ₦ ₡ ₲ ₵ ₸ ₨
+
+Legal and Copyright Symbols
+© ® ™ ℠ § ¶ † ‡ № ° ‰
+
+Mathematical Symbols
++ − × ÷ = ≠ ≈ ≡ < > ≤ ≥ ± ∞ √ ∑ ∏ ∫ ∂ ∇
+
+Greek Letters
+Α Β Γ Δ Ε Ζ Η Θ Ι Κ Λ Μ Ν Ξ Ο Π Ρ Σ Τ Υ Φ Χ Ψ Ω
+α β γ δ ε ζ η θ ι κ λ μ ν ξ ο π ρ σ τ υ φ χ ψ ω
+
+Fractions
+¼ ½ ¾ ⅐ ⅑ ⅒ ⅓ ⅔ ⅕ ⅖ ⅗ ⅘ ⅙ ⅚ ⅛ ⅜ ⅝ ⅞
+
+Superscript
+¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁰
+
+Subscript
+₁ ₂ ₃ ₄ ₅ ₆ ₇ ₈ ₉ ₀
+
+Arrows
+← ↑ → ↓ ↔ ↕ ⇐ ⇒ ⇑ ⇓ ⇔ ➔ ➜ ➝ ➟
+
+Geometric Shapes
+■ □ ▪ ▫ ▲ △ ▼ ▽ ◆ ◇ ○ ● ◯ ◉
+
+Stars
+★ ☆ ✦ ✧ ✩ ✪ ✫ ✬ ✭ ✮ ✯
+
+Check Marks and Crosses
+✓ ✔ ☑ ✗ ✘ ✖ ❌
+
+Weather Symbols
+☀ ☁ ☂ ☃ ☄ 🌈
+
+Music Symbols
+♩ ♪ ♫ ♬ ♭ ♮ ♯
+
+Card Suits
+♠ ♣ ♥ ♦
+
+Telephone and Communication
+☎ ☏ ✆ ✉ ✉︎ 📧 📩 📨
+
+Technical Symbols
+⌘ ⌥ ⌫ ⌦ ⌨ ⌚ ⌛ ⚙ ⚡ 🔋
+
+Religious Symbols
+☦ ☧ ☨ ☩ ☪ ☫ ☬ ✝ ☮ ☯
+
+Box Drawing Characters
+┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼
+═ ║ ╔ ╗ ╚ ╝ ╠ ╣ ╦ ╩ ╬
+
+Unicode Test
+À Á Â Ã Ä Å Æ Ç È É Ê Ë Ì Í Î Ï
+Ð Ñ Ò Ó Ô Õ Ö Ø Ù Ú Û Ü Ý Þ ß
+à á â ã ä å æ ç è é ê ë ì í î ï
+ð ñ ò ó ô õ ö ø ù ú û ü ý þ ÿ
+
+Vietnamese Unicode
+Ă ă Â â Đ đ Ê ê Ô ô Ơ ơ Ư ư
+À Á Ả Ã Ạ
+Ầ Ấ Ẩ Ẫ Ậ
+Ừ Ứ Ử Ữ Ự
+
+Sample Chemical Formulas
+H₂O
+CO₂
+C₆H₁₂O₆
+NaCl
+CH₄
+
+Sample Mathematical Expressions
+E = mc²
+x² + y² = z²
+∑(n=1→100)
+π ≈ 3.141592653589793
+∞ > 1,000,000
+
+Emoji Symbols
+😀 😃 😄 😁 😆 😅 😂 🤣 😊 😎
+❤️ 💙 💚 💛 🧡 💜 🖤 🤍
+🚀 ✈️ 🚆 🚗 🚢 🎉 🎊 🎁 🏆
+🌏 🌍 🌎 ⭐ 🌟 🔥 💻 📱 ⚙️
+
+Mixed Special Characters Line
+© 2026 Company™ | All Rights Reserved® | Price: €100 £90 $120 ¥15000 ₫2,500,000 | Status: ✓ Approved ✗ Rejected | Priority: ★★★★★

@@ -354,28 +354,55 @@
           });
           break;
 
-        case 'docx':
+        case 'docx': {
           showProgress('Converting Word document...', 20);
-          result = await ipcRenderer.invoke('convert-to:from-docx', {
-            base64: sourceBase64,
-            fileName: sourceFileName,
-            pageSize: pageSize,
-            orientation: orientation,
-            margin: margin,
-          });
+          var docxPassword;
+          // Loop so we can re-prompt if the document is password-protected.
+          for (;;) {
+            result = await ipcRenderer.invoke('convert-to:from-docx', {
+              base64: sourceBase64,
+              fileName: sourceFileName,
+              pageSize: pageSize,
+              orientation: orientation,
+              margin: margin,
+              password: docxPassword,
+            });
+            if (result && result.needsPassword) {
+              docxPassword = await promptForPassword(result.error || 'This document is password-protected.');
+              if (docxPassword === null) {
+                throw new Error('Conversion cancelled — a password is required to open this document.');
+              }
+              continue;
+            }
+            break;
+          }
           break;
+        }
 
         case 'xlsx':
-        case 'csv':
+        case 'csv': {
           showProgress('Converting spreadsheet...', 20);
-          result = await ipcRenderer.invoke('convert-to:from-xlsx', {
-            base64: sourceBase64,
-            fileName: sourceFileName,
-            pageSize: pageSize,
-            orientation: orientation,
-            margin: margin,
-          });
+          var sheetPassword;
+          for (;;) {
+            result = await ipcRenderer.invoke('convert-to:from-xlsx', {
+              base64: sourceBase64,
+              fileName: sourceFileName,
+              pageSize: pageSize,
+              orientation: orientation,
+              margin: margin,
+              password: sheetPassword,
+            });
+            if (result && result.needsPassword) {
+              sheetPassword = await promptForPassword(result.error || 'This workbook is password-protected.');
+              if (sheetPassword === null) {
+                throw new Error('Conversion cancelled — a password is required to open this workbook.');
+              }
+              continue;
+            }
+            break;
+          }
           break;
+        }
 
         case 'html':
           showProgress('Converting HTML document...', 20);
@@ -426,6 +453,93 @@
       isCreating = false;
       dom.performBtn.disabled = false;
     }
+  }
+
+  // ============================================================
+  // Password prompt (for encrypted/password-protected documents)
+  // Electron renderers don't implement window.prompt(), so build a
+  // small self-contained modal. Resolves with the entered password
+  // string, or null if the user cancels.
+  // ============================================================
+  function promptForPassword(message) {
+    return new Promise(function (resolve) {
+      var overlay = document.createElement('div');
+      overlay.style.cssText = [
+        'position: fixed', 'inset: 0', 'background: rgba(0,0,0,0.45)',
+        'display: flex', 'align-items: center', 'justify-content: center',
+        'z-index: 10001',
+      ].join(';');
+
+      var dialog = document.createElement('div');
+      dialog.style.cssText = [
+        'background: #fff', 'color: #222', 'border-radius: 8px',
+        'box-shadow: 0 8px 30px rgba(0,0,0,0.4)', 'padding: 20px 22px',
+        'width: 360px', 'max-width: 90vw',
+        'font-family: "Segoe UI", Arial, sans-serif', 'font-size: 14px',
+      ].join(';');
+
+      var label = document.createElement('div');
+      label.textContent = message || 'Enter password';
+      label.style.cssText = 'margin-bottom: 12px; line-height: 1.4;';
+
+      var input = document.createElement('input');
+      input.type = 'password';
+      input.placeholder = 'Password';
+      input.autocomplete = 'off';
+      input.style.cssText = [
+        'width: 100%', 'box-sizing: border-box', 'padding: 8px 10px',
+        'border: 1px solid #bbb', 'border-radius: 5px', 'font-size: 14px',
+        'margin-bottom: 16px', 'outline: none',
+      ].join(';');
+
+      var btns = document.createElement('div');
+      btns.style.cssText = 'display: flex; justify-content: flex-end; gap: 8px;';
+
+      var cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.style.cssText = [
+        'padding: 7px 14px', 'border: 1px solid #bbb', 'background: #f2f2f2',
+        'border-radius: 5px', 'cursor: pointer', 'font-size: 14px',
+      ].join(';');
+
+      var okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.textContent = 'Unlock';
+      okBtn.style.cssText = [
+        'padding: 7px 14px', 'border: none', 'background: #2563eb',
+        'color: #fff', 'border-radius: 5px', 'cursor: pointer', 'font-size: 14px',
+      ].join(';');
+
+      function cleanup(result) {
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        resolve(result);
+      }
+      function submit() {
+        var v = input.value;
+        if (!v) { input.focus(); return; }
+        cleanup(v);
+      }
+      function onKey(e) {
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); cleanup(null); }
+      }
+
+      okBtn.addEventListener('click', submit);
+      cancelBtn.addEventListener('click', function () { cleanup(null); });
+      input.addEventListener('keydown', onKey);
+      document.addEventListener('keydown', onKey, true);
+
+      btns.appendChild(cancelBtn);
+      btns.appendChild(okBtn);
+      dialog.appendChild(label);
+      dialog.appendChild(input);
+      dialog.appendChild(btns);
+      overlay.appendChild(dialog);
+      document.body.appendChild(overlay);
+      input.focus();
+    });
   }
 
   // ============================================================

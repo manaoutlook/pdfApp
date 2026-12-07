@@ -1,0 +1,17 @@
+Vietnam is a country located in Southeast Asia. It is known for its rich history, beautiful landscapes, diverse culture, and rapidly growing economy. The country stretches along the eastern coast of the Indochinese Peninsula and shares borders with China, Laos, and Cambodia. Hanoi is the capital city, while Ho Chi Minh City is the largest and most economically active city in the country.
+
+Vietnam has a population of more than one hundred million people and is home to 54 officially recognized ethnic groups. The official language is Vietnamese, which uses the Latin alphabet with additional accents and tone marks. These special characters make Vietnamese an excellent language for testing Unicode support in software applications and document conversion systems.
+
+The geography of Vietnam is highly diverse. Northern Vietnam features mountainous regions such as Sapa and the Hoang Lien Son range. Central Vietnam is known for its long coastline, sandy beaches, and historic cities such as Hue and Hoi An. Southern Vietnam contains the fertile Mekong Delta, one of the world's most productive agricultural regions.
+
+Agriculture remains an important part of Vietnam's economy. The country is one of the world's leading exporters of rice, coffee, pepper, cashew nuts, and seafood. In recent years, manufacturing and technology industries have expanded significantly, contributing to strong economic growth and increased international trade.
+
+Tourism is another major industry in Vietnam. Popular destinations include Ha Long Bay, Phong Nha-Ke Bang National Park, Hoi An Ancient Town, Nha Trang, Da Nang, Da Lat, and Phu Quoc Island. Millions of international visitors travel to Vietnam each year to enjoy its natural beauty, historical sites, and unique cuisine.
+
+Vietnamese food is famous throughout the world. Popular dishes include Pho, Banh Mi, Bun Bo Hue, Goi Cuon, Com Tam, and Bun Cha. Vietnamese cuisine is known for its fresh ingredients, balanced flavors, and regional diversity.
+
+Education plays a central role in Vietnamese society. The government continues to invest in schools, universities, vocational training centers, and research institutions. A growing number of students pursue careers in science, engineering, medicine, information technology, and business.
+
+Vietnam continues to modernize while preserving its cultural heritage. With a young population, strategic location, and expanding economy, the country is expected to remain an important nation in Southeast Asia for many years to come.
+
+Tôi yêu Việt Nam vì đất nước có nền văn hóa phong phú, lịch sử lâu đời và con người thân thiện. Đây là một câu tiếng Việt thường được sử dụng để kiểm tra khả năng hỗ trợ Unicode trong các hệ thống xử lý văn bản và chuyển đổi tài liệu từ Word sang PDF.

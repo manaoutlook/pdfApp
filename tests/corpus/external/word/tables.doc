@@ -1,0 +1,12 @@
+Placeholder legacy DOC test file for tables.
+
+Tables
+Test document for Word to PDF conversion.
+R1C1R1C2R1C3R1C4R2C1R2C2R2C3R2C4R3C1R3C2R3C3R3C4R4C1R4C2R4C3R4C4R5C1R5C2R5C3R5C4
+
+ControlDescriptionSupportedPassword ProtectionRestricts accessYesAES EncryptionProtects contentYesDigital SignatureVerifies integrityYesPermission ControlRestricts editingYesWatermarkingIndicates ownershipYes
+
+2. PDF Feature Comparison
+Table 1: Document Format Comparison
+FeaturePDFDOCXHTMLTXTPreserve Layout?????EditableLimited???Supports Images????Digital Signatures?????Print QualityExcellentGoodVariablePoor
+

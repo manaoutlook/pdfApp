@@ -1,0 +1,67 @@
+English ไทย Tiếng Việt 中文 العربية 日本語
+
+Multi-Language Test Content for Word-to-PDF Conversion
+
+This document contains content in multiple languages to test Unicode support, font rendering, text direction handling, line wrapping, and Word-to-PDF conversion accuracy. The purpose is to verify that characters from different writing systems are correctly displayed and preserved during document conversion.
+
+English
+
+Vietnam is a beautiful country located in Southeast Asia. It is known for its rich history, diverse culture, stunning landscapes, and rapidly growing economy. Millions of tourists visit Vietnam every year to experience famous destinations such as Ha Long Bay, Hoi An Ancient Town, Da Nang, and Phu Quoc Island. The country has become an important manufacturing and technology hub while preserving its unique cultural heritage.
+
+English text is commonly used in international business, education, software development, and global communication. Modern document processing systems must accurately handle English text, punctuation, quotations, numbers, symbols, and hyperlinks when converting documents between formats.
+
+ภาษาไทย (Thai)
+
+ประเทศไทยและเวียดนามเป็นประเทศที่มีความสัมพันธ์ทางเศรษฐกิจและวัฒนธรรมที่ดีต่อกัน ทั้งสองประเทศเป็นสมาชิกของอาเซียนและมีบทบาทสำคัญในการพัฒนาเศรษฐกิจของภูมิภาคเอเชียตะวันออกเฉียงใต้ ภาษาไทยเป็นภาษาที่มีลักษณะเฉพาะและมีระบบตัวอักษรที่แตกต่างจากภาษาอังกฤษอย่างสิ้นเชิง
+
+การทดสอบเอกสารที่มีข้อความภาษาไทยเป็นสิ่งสำคัญสำหรับการตรวจสอบการแสดงผล Unicode การตัดคำ การจัดรูปแบบย่อหน้า และการแปลงเอกสารจาก Word เป็น PDF โดยไม่สูญเสียข้อมูลหรือรูปแบบตัวอักษร
+
+Tiếng Việt
+
+Việt Nam là một quốc gia năng động với nền kinh tế đang phát triển nhanh chóng. Trong những năm gần đây, đất nước đã đạt được nhiều thành tựu trong các lĩnh vực như công nghệ thông tin, sản xuất công nghiệp, giáo dục và du lịch. Người dân Việt Nam nổi tiếng với sự thân thiện, chăm chỉ và tinh thần hiếu học.
+
+Tiếng Việt sử dụng bảng chữ cái La-tinh cùng với nhiều dấu thanh và ký tự đặc biệt. Việc kiểm tra các ký tự Unicode tiếng Việt như ă, â, ê, ô, ơ, ư và đ là rất quan trọng đối với các hệ thống xử lý văn bản hiện đại.
+
+中文 (Chinese)
+
+中国和越南在历史、文化和经济方面有着长期的联系。随着国际贸易的发展，中文已经成为世界上使用最广泛的语言之一。许多商业文件、技术文档和教育资料都需要支持中文字符的正确显示和打印。
+
+在文档转换过程中，必须确保中文字符、标点符号、段落格式以及字体样式能够被完整保存。高质量的转换系统应该能够正确处理简体中文和繁体中文内容，而不会出现乱码或字体丢失的问题。
+
+العربية (Arabic)
+
+تُعد اللغة العربية واحدة من أكثر اللغات استخداماً في العالم، ويتحدث بها مئات الملايين من الأشخاص في مختلف الدول العربية. تستخدم اللغة العربية نظام كتابة من اليمين إلى اليسار، وهو ما يجعلها مهمة للغاية عند اختبار أنظمة معالجة المستندات وتحويل الملفات.
+
+يجب أن تكون أنظمة تحويل المستندات قادرة على عرض النص العربي بشكل صحيح مع المحافظة على اتجاه الكتابة وتنسيق الفقرات والخطوط الخاصة باللغة العربية. تعتمد العديد من المؤسسات الحكومية والتعليمية والتجارية على المستندات العربية بشكل يومي.
+
+日本語 (Japanese)
+
+日本語は世界で広く使用されている主要な言語の一つです。日本の技術産業、教育機関、および国際企業では、多くの公式文書や技術資料が日本語で作成されています。文書変換システムは、ひらがな、カタカナ、および漢字を正しく処理できる必要があります。
+
+また、日本語の文書には特殊な句読点や独自のレイアウトが含まれる場合があります。そのため、WordからPDFへの変換時に文字化けやフォントの欠落が発生しないことを確認することが重要です。
+
+Mixed Language Paragraph
+
+Vietnam (Việt Nam) is a rapidly developing country in Southeast Asia. ประเทศไทยเป็นประเทศเพื่อนบ้านที่มีความสัมพันธ์ทางเศรษฐกิจที่ดีต่อกัน。中国是亚洲最大的经济体之一。تساهم التكنولوجيا الحديثة في تحسين التواصل العالمي. 日本とベトナムは経済協力を強化しています。
+
+This paragraph intentionally combines English, Thai, Vietnamese, Chinese, Arabic, and Japanese text within a single paragraph to test font fallback, Unicode rendering, line breaking, character encoding, and Word-to-PDF conversion accuracy across multiple languages.
+
+Unicode Character Test
+
+English: ABCDEFGHIJKLMNOPQRSTUVWXYZ
+
+Thai: ก ข ฃ ค ฅ ฆ ง จ ฉ ช ซ ฌ ญ ฎ ฏ ฐ ฑ ฒ ณ ด ต ถ ท ธ น
+
+Vietnamese: À Á Â Ã È É Ê Ì Í Ò Ó Ô Õ Ù Ú Ý Ă Â Đ Ê Ô Ơ Ư
+
+Chinese: 汉字测试内容 文档转换 字体显示
+
+Arabic: العربية اختبار المستندات تحويل الملفات
+
+Japanese: あいうえお アイウエオ 日本語テスト 漢字変換
+
+Symbols: © ® ™ € £ ¥ ₫ § ¶ • ✓ ✔ ✖ ★ ☆ ◆ ◇ ■ □ ▲ ▼
+
+Mathematics: E = mc², H₂O, CO₂, α β γ δ ε λ π Ω
+
+This content is suitable for approximately 2 pages in a standard Word document and is useful for testing multilingual Word-to-PDF conversion, Unicode support, font embedding, right-to-left text rendering, and character encoding compatibility.

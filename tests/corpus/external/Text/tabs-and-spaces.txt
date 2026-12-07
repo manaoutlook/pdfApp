@@ -1,0 +1,126 @@
+A	B	C
+Column1    Column2    Column3
+
+TABS AND SPACES TEST DOCUMENT
+
+Employee Information
+
+Name            : John Smith
+Age             : 30
+Department      : Information Technology
+Position        : Senior Software Engineer
+Location        : Ho Chi Minh City
+Status          : Active
+
+Address
+
+    123 Nguyen Hue Street
+    District 1
+    Ho Chi Minh City
+    Vietnam
+
+Project Schedule
+
+    Phase 1     Requirements Gathering       January 2026
+    Phase 2     System Design                February 2026
+    Phase 3     Development                  March 2026
+    Phase 4     Testing                      April 2026
+    Phase 5     Deployment                   May 2026
+
+Product Catalog
+
+    SKU         Product Name                 Price
+    P001        Wireless Mouse               350,000 VND
+    P002        Mechanical Keyboard          1,250,000 VND
+    P003        USB-C Hub                    650,000 VND
+    P004        Bluetooth Speaker            890,000 VND
+    P005        Portable SSD                 2,100,000 VND
+
+Indented Paragraph
+
+        Vietnam is one of the fastest-growing economies in Southeast Asia.
+        The country has become a major manufacturing hub and continues
+        to attract international businesses and investors. Cities such
+        as Hanoi, Da Nang, and Ho Chi Minh City play significant roles
+        in the nation's economic development.
+
+Nested Information
+
+    Country
+        Region
+            Province
+                District
+                    Ward
+
+Number Alignment Test
+
+        1
+       10
+      100
+    1,000
+   10,000
+  100,000
+
+Code Block Alignment
+
+        if (user.isAuthenticated()) {
+            System.out.println("Login successful");
+        } else {
+            System.out.println("Access denied");
+        }
+
+Table Style Layout
+
+    ID      Name                City                Score
+    001     John Smith          HCMC                95
+    002     Mary Johnson        Hanoi               89
+    003     David Wilson        Da Nang             92
+    004     Susan Brown         Can Tho             88
+    005     Michael Jones       Hai Phong           94
+
+Quotation Test
+
+        "Success is the result of continuous effort,
+        learning, and improvement over time."
+
+Mixed Spaces and Indentation
+
+    Level 1
+        Level 2
+            Level 3
+                Level 4
+                    Level 5
+
+Unicode Test with Indentation
+
+    English     : Welcome to Vietnam
+    Tiếng Việt  : Chào mừng đến Việt Nam
+    ไทย         : ยินดีต้อนรับสู่เวียดนาม
+    中文         : 欢迎来到越南
+    العربية     : مرحباً بكم في فيتنام
+    日本語       : ベトナムへようこそ
+
+Special Character Alignment
+
+    © Copyright
+    ® Registered
+    ™ Trademark
+    € Euro
+    £ Pound
+    ¥ Yen
+    ₫ Vietnamese Dong
+
+End of Tabs and Spaces Test Document
+
+
+This content is useful for testing:
+
+Tab alignment
+Multiple consecutive spaces
+Indented paragraphs
+Nested structures
+Monospaced text rendering
+Word-to-PDF spacing preservation
+Unicode alignment
+Line wrapping and paragraph formatting
+Fixed-width table layouts without actual Word tables

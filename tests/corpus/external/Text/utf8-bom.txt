@@ -1,0 +1,43 @@
+UTF-8 with BOM
+
+UTF-8 BOM Encoding Test Document
+
+English:
+The quick brown fox jumps over the lazy dog.
+
+Tiếng Việt:
+Tôi yêu Việt Nam vì đất nước có nền văn hóa phong phú và lịch sử lâu đời.
+
+中文:
+这是一个用于测试 UTF-8 BOM 编码支持的示例文档。
+
+日本語:
+これは UTF-8 BOM エンコーディングのテスト文書です。
+
+한국어:
+이 문서는 UTF-8 BOM 인코딩 테스트를 위한 예제입니다.
+
+العربية:
+هذا مستند لاختبار ترميز UTF-8 مع BOM.
+
+ไทย:
+นี่คือเอกสารตัวอย่างสำหรับทดสอบการเข้ารหัส UTF-8 BOM
+
+Special Characters:
+© ® ™ € £ ¥ ₫ § ¶ • ✓ ✔ ✖ ★ ☆
+
+Mathematics:
+E = mc²
+H₂O
+CO₂
+α β γ δ ε λ π Ω
+
+Emoji Test:
+😀 😃 😄 😁 😆 😅 😂 🤣 😊 😎
+❤️ 💙 💚 💛 🧡 💜
+🚀 ✈️ 🚆 🚗 🚢 🎉 🎊 🎁 🏆
+
+Mixed Languages:
+English | Tiếng Việt | 中文 | 日本語 | العربية | ไทย
+
+End of UTF-8 BOM Test Content.

@@ -1,0 +1,39 @@
+Vietnam: A Nation of Natural Beauty, Rich Culture, and Rapid Development
+
+Vietnam is a fascinating country located in Southeast Asia, stretching over 1,600 kilometers from north to south. Known for its diverse landscapes, Vietnam offers everything from majestic mountains and lush forests to fertile river deltas and stunning coastlines. The country shares borders with China, Laos, and Cambodia, while its eastern side faces the South China Sea. This unique geographical position has played an important role in shaping Vietnam's history, culture, and economy throughout the centuries.
+
+One of Vietnam's most remarkable features is its natural beauty. Visitors can explore the limestone islands of Ha Long Bay, wander through the ancient streets of Hoi An, or experience the breathtaking caves of Phong Nha-Ke Bang National Park. The Mekong Delta in the south serves as one of the country's most important agricultural regions, producing large quantities of rice, fruits, and seafood. In the north, the mountainous region of Sapa attracts travelers with its terraced rice fields, cool climate, and colorful ethnic minority communities.
+
+Vietnam is also a country with a rich cultural heritage. Its traditions have been influenced by thousands of years of history, including periods of indigenous development, foreign interaction, and modernization. Traditional festivals remain an important part of Vietnamese life, with celebrations such as Tet, the Lunar New Year, bringing families together to honor their ancestors and welcome prosperity for the coming year. Vietnamese culture emphasizes family values, respect for elders, education, and community spirit.
+
+The Vietnamese language is the official language of the country and uses a Latin-based writing system called Quốc Ngữ. This writing system contains many diacritical marks and accented characters that make it an excellent test case for Unicode support in modern software applications. Examples include characters such as ă, â, đ, ê, ô, ơ, and ư, along with six distinct tone marks. Proper display of Vietnamese text is essential for document processing, Word-to-PDF conversion, web applications, and international software systems.
+
+In recent decades, Vietnam has experienced significant economic growth and transformation. The country has become an important manufacturing and export center, producing electronics, textiles, footwear, furniture, and agricultural products for global markets. Major cities such as Hanoi, Ho Chi Minh City, and Da Nang have developed modern infrastructure, technology parks, universities, and international business districts. Foreign investment continues to contribute to the country's development, creating employment opportunities and accelerating innovation.
+
+Tourism is another key contributor to Vietnam's economy. Millions of visitors travel to the country each year to experience its history, cuisine, culture, and natural attractions. Popular destinations include Ha Long Bay, Hoi An Ancient Town, Hue Imperial City, Da Nang, Nha Trang, Da Lat, and Phu Quoc Island. Vietnam's food culture is especially admired worldwide, with famous dishes such as Pho, Bun Bo Hue, Banh Mi, Goi Cuon, and Com Tam attracting food enthusiasts from around the globe.
+
+Education plays a central role in Vietnam's development strategy. The government continues to invest in schools, universities, vocational training, and technology education to prepare future generations for an increasingly digital economy. Many Vietnamese students pursue studies in science, engineering, information technology, business, and medicine, contributing to the country's growing workforce and international competitiveness.
+
+As Vietnam continues its journey toward modernization, it remains committed to preserving its cultural identity and natural heritage. The balance between economic growth, environmental sustainability, and cultural preservation presents both opportunities and challenges for the future. With a young population, strategic location, strong work ethic, and growing international partnerships, Vietnam is well positioned to remain one of Asia's most dynamic and promising nations in the years ahead.
+
+Unicode Test Line
+
+Vietnamese Characters:
+
+À Á Ạ Ả Ã Â Ấ Ầ Ẩ Ẫ Ậ Ă Ắ Ằ Ẳ Ẵ Ặ
+
+È É Ẹ Ẻ Ẽ Ê Ế Ề Ể Ễ Ệ
+
+Ì Í Ị Ỉ Ĩ
+
+Ò Ó Ọ Ỏ Õ Ô Ố Ồ Ổ Ỗ Ộ Ơ Ớ Ờ Ở Ỡ Ợ
+
+Ù Ú Ụ Ủ Ũ Ư Ứ Ừ Ử Ữ Ự
+
+Ỳ Ý Ỵ Ỷ Ỹ
+
+Đ đ
+
+Sample phrase:
+
+"Tôi yêu Việt Nam vì đất nước có nền văn hóa phong phú, lịch sử lâu đời và con người thân thiện."

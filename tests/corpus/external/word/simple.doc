@@ -1,0 +1,124 @@
+Placeholder legacy DOC test file for simple.
+
+For a Word-to-PDF conversion stress test, don't just add pictures and links. Include elements that commonly break during conversion, such as floating images, captions, nested tables, page breaks, headers/footers, different font styles, hyperlinks, footnotes, special characters, equations, and multi-level numbering.
+You can structure your complex-formatting.docx like this:
+PDF Documents: Complete Guide to Features and Applications
+Cover Page
+Document Title: PDF Documents: Features, Benefits and Applications
+Version: 1.0
+Author: Test Engineering Team
+Date: December 2026
+Classification: Public
+
+Table of Contents
+1. Introduction
+2. PDF Features
+3. PDF Architecture
+4. Security Features
+5. Use Cases
+6. Images and Figures
+7. Technical Specifications
+8. References
+
+1. Introduction
+PDF (Portable Document Format) is a file format developed to provide a consistent method of displaying and exchanging documents. Unlike editable formats such as DOCX, a PDF document preserves fonts, images, layouts, spacing, colors, and page formatting across different operating systems and devices.
+Key Benefits
+? Consistent Presentation
+? Cross-Platform Support
+? Long-Term Archiving
+? Security Controls
+? Digital Signatures
+
+2. PDF Feature Comparison
+Table 1: Document Format Comparison
+FeaturePDFDOCXHTMLTXTPreserve Layout?????EditableLimited???Supports Images????Digital Signatures?????Print QualityExcellentGoodVariablePoor
+3. PDF Architecture
+The PDF format contains several components:
+1. Document Objects
+1. Text Objects
+2. Image Objects
+3. Form Objects
+2. Navigation Elements
+1. Bookmarks
+2. Links
+3. Annotations
+3. Security Components
+1. Encryption
+2. Password Protection
+3. Certificates
+
+4. Sample Images
+Figure 1: PDF Workflow Diagram
+(Insert PNG Image Here)
+Caption:
+Figure 1 illustrates a typical workflow where a Word document is converted into PDF format and subsequently distributed for viewing, archiving, and printing.
+
+Figure 2: Sample Business Report
+(Insert JPEG Image Here)
+Caption:
+Example business report exported from Word into PDF format.
+
+5. Security Features
+Table 2: Security Control Matrix
+ControlDescriptionSupportedPassword ProtectionRestricts accessYesAES EncryptionProtects contentYesDigital SignatureVerifies integrityYesPermission ControlRestricts editingYesWatermarkingIndicates ownershipYesImportant Note
+PDF files should be digitally signed when used for legal or regulatory purposes.
+
+6. Technical Specifications
+Special Character Test
+Copyright ©
+Registered ¨
+Trademark ª
+Euro Û
+Pound £
+Yen ´
+Section ¤
+Paragraph ¦
+Mathematical Expressions
+E = mc?
+x? + y? = z?
+·(i=1 to n) xi
+? + ? = ?
+Chemical Expressions
+H?O
+CO?
+NaCl
+
+7. Hyperlink Testing
+Official References:
+* Adobe PDF Specification: https://opensource.adobe.com/dc-acrobat-sdk-docs/
+* ISO PDF Standard: https://www.iso.org
+* Microsoft Word: https://www.microsoft.com/microsoft-365/word
+* PDF Association: https://www.pdfa.org
+
+8. Nested Table Example
+CategoryDetailsSecurityPassword, Encryption, SignatureMultimediaImages, Audio, VideoCollaborationComments, Markup, ReviewAccessibilityScreen Reader Support
+9. Footnote Example
+PDF files are commonly used for long-term digital preservation.?
+
+? PDF/A is an ISO-standardized version of PDF specialized for digital archiving.
+
+10. Conclusion
+PDF has become the global standard for reliable document exchange, long-term archiving, and secure digital communication. It supports complex layouts, embedded images, hyperlinks, tables, mathematical symbols, digital signatures, encryption, and accessibility features. Because of these capabilities, PDF remains one of the most important document formats used by businesses, governments, educational institutions, and individuals worldwide.
+
+Additional conversion-stress-test items to include
+* Header and Footer on every page
+* Page numbers (Page X of Y)
+* Landscape page for one table
+* Embedded PNG image with transparency
+* Embedded JPEG image
+* Floating image with text wrapping
+* Text box
+* WordArt
+* SmartArt
+* 3-column section
+* Internal bookmarks
+* Hyperlinks
+* Footnotes and endnotes
+* Different fonts (Arial, Times New Roman, Calibri, Courier New)
+* Highlighted text
+* Track Changes content
+* Comments/Annotations
+* Table split across pages
+* Manual page breaks
+These elements expose most Word ? PDF conversion problems such as font substitution, image placement, table splitting, hyperlink preservation, transparency handling, header/footer rendering, landscape pages, and pagination issues.
+

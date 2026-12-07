@@ -1,0 +1,55 @@
+UTF-8 without BOM
+
+UTF-8 No BOM Encoding Test Document
+
+This document is intended to validate UTF-8 encoding support without a Byte Order Mark (BOM). Many modern applications, web servers, APIs, databases, and programming languages prefer UTF-8 without BOM because it avoids unexpected hidden characters at the beginning of files.
+
+English:
+The quick brown fox jumps over the lazy dog.
+
+Tiếng Việt:
+Tôi yêu Việt Nam vì đất nước có nền văn hóa phong phú, lịch sử lâu đời và con người thân thiện.
+
+中文:
+这是一个用于测试 UTF-8 无 BOM 编码支持的示例文档。
+
+日本語:
+これは UTF-8 BOM なしエンコーディングのテスト文書です。
+
+한국어:
+이 문서는 UTF-8 BOM 없이 저장된 예제 파일입니다.
+
+العربية:
+هذا مستند لاختبار ترميز UTF-8 بدون BOM.
+
+ไทย:
+นี่คือเอกสารตัวอย่างสำหรับทดสอบ UTF-8 แบบไม่มี BOM
+
+Special Symbols:
+© ® ™ € £ ¥ ₫ § ¶ • ✓ ✔ ✖ ★ ☆ ◆ ◇ ■ □ ▲ ▼
+
+Mathematical Expressions:
+E = mc²
+H₂O
+CO₂
+x² + y² = z²
+π ≈ 3.1415926535
+
+Greek Characters:
+α β γ δ ε ζ η θ λ μ ν ξ π ρ σ τ φ χ ψ ω
+
+Currency Symbols:
+$ € £ ¥ ₹ ₫ ₽ ₩ ₪
+
+Emoji Test:
+😀 😃 😄 😁 😆 😅 😂 🤣 😊 😎
+❤️ 💙 💚 💛 🧡 💜 🖤 🤍
+🚀 ✈️ 🚆 🚗 🚢 🎉 🎊 🎁 🏆
+
+Mixed Languages:
+English | Tiếng Việt | 中文 | 日本語 | العربية | ไทย | 한국어
+
+Unicode Test Sentence:
+The document contains multiple languages and Unicode characters to verify encoding integrity during storage, transmission, import, export, and Word-to-PDF conversion processes.
+
+End of UTF-8 No BOM Test Content.
