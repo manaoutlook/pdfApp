@@ -1,3 +1,6 @@
-SKU,Stock
-ABC123,50
-XYZ999,10
+SKU,Product,Category,OpeningStock,StockIn,StockOut,CurrentStock
+SL001,Electric Toothbrush,Personal Care,100,50,30,120
+SL002,Smart LED Lamp,Smart Home,80,20,15,85
+SL003,Wireless Mouse,Electronics,150,40,60,130
+SL004,Notebook A5,Stationery,300,100,120,280
+SL005,Motorcycle Phone Holder,Accessories,200,50,80,170

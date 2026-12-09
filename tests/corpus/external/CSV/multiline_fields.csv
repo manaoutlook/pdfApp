@@ -1,3 +1,7 @@
-ID,Notes
-1,"Line1
-Line2"
+ID,Title,Description
+1,Project A,"Line 1 of description
+Line 2 of description
+Line 3 of description"
+2,Notes,"First paragraph
+Second paragraph
+Third paragraph"

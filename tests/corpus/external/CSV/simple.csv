@@ -1,3 +1,4 @@
-Name,Age
-John,30
-Mary,25
+Name,Age,City
+John,30,HCMC
+Mary,25,Hanoi
+David,35,Da Nang
