@@ -7,7 +7,7 @@
 #   - Windows: logo.ico (multi-resolution 256x256, 48x48, 32x32, 16x16)
 #   - Linux: logo.png (1024x1024)
 #
-# Input: assets/logo2-pdf-shield-red.svg (vector source)
+# Input: assets/logo-smartpdf.svg (vector source)
 #        assets/logo.png (fallback source)
 #
 # Output: assets/logo.icns, assets/logo.ico, assets/logo.png
@@ -23,7 +23,7 @@ trap "rm -rf '$TEMP_DIR'" EXIT
 echo "=== SmartPDF Icon Generator ==="
 echo ""
 
-SOURCE_SVG="$ASSETS_DIR/logo2-pdf-shield-red.svg"
+SOURCE_SVG="$ASSETS_DIR/logo-smartpdf.svg"
 SOURCE_PNG="$ASSETS_DIR/logo.png"
 
 echo "Source SVG: $SOURCE_SVG"
