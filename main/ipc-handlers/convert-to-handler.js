@@ -88,15 +88,185 @@ async function extractLegacyDocHtml(buffer) {
   return parts.join('\n');
 }
 
+// ============================================================
+// Image → PDF support matrix
+// ------------------------------------------------------------
+// Keep these lists in sync with the file dialogs below AND with
+// convert-to:detect-type. node-canvas (libpng/libjpeg/librsvg) can only
+// decode PNG/JPEG/BMP/GIF/SVG; TIFF is decoded by the pure-JS `utif`
+// library; everything else must be rejected with an actionable message
+// instead of a cryptic crash.
+// ============================================================
+const IMAGE_PNG_EXTS = ['.png'];
+const IMAGE_JPG_EXTS = ['.jpg', '.jpeg'];
+const IMAGE_CANVAS_EXTS = ['.bmp', '.gif', '.svg'];
+const IMAGE_TIFF_EXTS = ['.tiff', '.tif'];
+const IMAGE_CONVERTIBLE_EXTS = [].concat(
+  IMAGE_PNG_EXTS, IMAGE_JPG_EXTS, IMAGE_CANVAS_EXTS, IMAGE_TIFF_EXTS
+);
+// Formats users really have (iPhone HEIC, modern WebP/AVIF exports, ...) that
+// we cannot decode yet — see TEST_PLAN.md → "Known limitations".
+const IMAGE_UNSUPPORTED_EXTS = ['.webp', '.avif', '.heic', '.heif', '.jp2', '.jpx', '.ico'];
+const IMAGE_SUPPORTED_HINT =
+  'Supported image types: PNG, JPG/JPEG, GIF, BMP, SVG and TIFF. ' +
+  'Re-export the image as PNG or JPG and try again.';
+
+function imageDialogExtensions() {
+  return IMAGE_CONVERTIBLE_EXTS.map((ext) => ext.slice(1));
+}
+
+// Read the EXIF Orientation tag (0x0112) from a JPEG buffer.
+// 1 = upright, 2 = mirrored, 3 = 180°, 4 = mirrored 180°, 5-8 = 90° rotations.
+// Phones write 6/8 on nearly every portrait photo; the raw pixels are stored
+// sideways, so the page would come out rotated unless this is applied.
+function readJpegExifOrientation(buffer) {
+  if (!buffer || buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return 1;
+  let off = 2;
+  while (off + 4 <= buffer.length) {
+    if (buffer[off] !== 0xff) return 1;
+    const marker = buffer[off + 1];
+    if (marker === 0xda || marker === 0xd9) return 1; // start of scan / EOI
+    const len = buffer.readUInt16BE(off + 2);
+    if (marker === 0xe1 && off + 10 <= buffer.length &&
+        buffer.slice(off + 4, off + 10).toString('latin1') === 'Exif\u0000\u0000') {
+      const tiff = off + 10;
+      const little = buffer.slice(tiff, tiff + 2).toString('latin1') === 'II';
+      const u16 = (o) => (little ? buffer.readUInt16LE(o) : buffer.readUInt16BE(o));
+      const u32 = (o) => (little ? buffer.readUInt32LE(o) : buffer.readUInt32BE(o));
+      if (u16(tiff + 2) !== 42) return 1;
+      const ifd0 = tiff + u32(tiff + 4);
+      if (ifd0 + 2 > buffer.length) return 1;
+      const entries = u16(ifd0);
+      for (let i = 0; i < entries; i++) {
+        const entry = ifd0 + 2 + i * 12;
+        if (entry + 10 > buffer.length) return 1;
+        if (u16(entry) === 0x0112) {
+          const value = u16(entry + 8);
+          return value >= 1 && value <= 8 ? value : 1;
+        }
+      }
+      return 1;
+    }
+    off += 2 + len;
+  }
+  return 1;
+}
+
+// Read the raw pixel size from the JPEG's SOF marker (no decoding).
+// Needed to tell whether node-canvas already applied EXIF rotation for us.
+function readJpegPixelSize(buffer) {
+  if (!buffer || buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
+  let off = 2;
+  while (off + 9 <= buffer.length) {
+    if (buffer[off] !== 0xff) return null;
+    const marker = buffer[off + 1];
+    if (marker === 0xda || marker === 0xd9) return null;
+    const len = buffer.readUInt16BE(off + 2);
+    // SOF0-SOF3, SOF5-SOF7, SOF9-SOF11, SOF13-SOF15 carry the frame size.
+    const isSof = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
+    if (isSof) {
+      return { height: buffer.readUInt16BE(off + 5), width: buffer.readUInt16BE(off + 7) };
+    }
+    off += 2 + len;
+  }
+  return null;
+}
+
+// Rasterise an already-decoded image with the EXIF orientation applied.
+function applyExifOrientation(img, orientation, createCanvas) {
+  const swapAxes = orientation >= 5;
+  const canvas = createCanvas(
+    swapAxes ? img.height : img.width,
+    swapAxes ? img.width : img.height
+  );
+  const ctx = canvas.getContext('2d');
+  switch (orientation) {
+    case 2: ctx.transform(-1, 0, 0, 1, img.width, 0); break;
+    case 3: ctx.transform(-1, 0, 0, -1, img.width, img.height); break;
+    case 4: ctx.transform(1, 0, 0, -1, 0, img.height); break;
+    case 5: ctx.transform(0, 1, 1, 0, 0, 0); break;
+    case 6: ctx.transform(0, 1, -1, 0, img.height, 0); break;
+    case 7: ctx.transform(0, -1, -1, 0, img.height, img.width); break;
+    case 8: ctx.transform(0, -1, 1, 0, 0, img.width); break;
+    default: break;
+  }
+  ctx.drawImage(img, 0, 0);
+  return canvas;
+}
+
+// Decode every page of a TIFF into PNG buffers (`utif` is pure JS, so this
+// keeps the packaged app free of another native dependency).
+function decodeTiffToPngPages(buffer, createCanvas) {
+  const UTIF = require('utif');
+  const ifds = UTIF.decode(buffer);
+  if (!ifds || !ifds.length) throw new Error('TIFF contains no decodable pages.');
+  const pages = [];
+  for (const ifd of ifds) {
+    UTIF.decodeImage(buffer, ifd);
+    const width = ifd.width;
+    const height = ifd.height;
+    if (!width || !height) continue;
+    const rgba = UTIF.toRGBA8(ifd);
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+    const imageData = ctx.createImageData(width, height);
+    imageData.data.set(rgba);
+    ctx.putImageData(imageData, 0, 0);
+    pages.push(canvas.toBuffer('image/png'));
+  }
+  if (!pages.length) throw new Error('TIFF pages could not be rasterised.');
+  return pages;
+}
+
+// Turn ONE uploaded image into embeddable pdf-lib images. A multi-page TIFF
+// legitimately yields more than one, so this always returns an array.
+async function embedUploadedImage(imgBuffer, ext, pdfDoc, createCanvas, loadImage) {
+  if (IMAGE_UNSUPPORTED_EXTS.includes(ext)) {
+    throw new Error(`${ext} images are not supported yet. ${IMAGE_SUPPORTED_HINT}`);
+  }
+  if (IMAGE_PNG_EXTS.includes(ext)) return [await pdfDoc.embedPng(imgBuffer)];
+
+  if (IMAGE_JPG_EXTS.includes(ext)) {
+    const exifOrientation = readJpegExifOrientation(imgBuffer);
+    // Orientation 1: embed the JPEG stream untouched (no recompression).
+    if (exifOrientation === 1) return [await pdfDoc.embedJpg(imgBuffer)];
+    const img = await loadImage(imgBuffer);
+    // node-canvas ≥3 applies EXIF orientation itself, older builds do not.
+    // Compare the decoded size with the SOF frame size instead of assuming:
+    // if they differ the pixels are already rotated, so only re-encode.
+    const raw = readJpegPixelSize(imgBuffer);
+    const alreadyRotated = !!raw && (img.width !== raw.width || img.height !== raw.height);
+    const canvas = applyExifOrientation(img, alreadyRotated ? 1 : exifOrientation, createCanvas);
+    return [await pdfDoc.embedPng(canvas.toBuffer('image/png'))];
+  }
+
+  if (IMAGE_TIFF_EXTS.includes(ext)) {
+    const pngs = decodeTiffToPngPages(imgBuffer, createCanvas);
+    const embedded = [];
+    for (const png of pngs) embedded.push(await pdfDoc.embedPng(png));
+    return embedded;
+  }
+
+  if (IMAGE_CANVAS_EXTS.includes(ext)) {
+    const img = await loadImage(imgBuffer); // BMP / GIF (first frame) / SVG
+    if (!img.width || !img.height) throw new Error('image has no pixels.');
+    const canvas = createCanvas(img.width, img.height);
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    return [await pdfDoc.embedPng(canvas.toBuffer('image/png'))];
+  }
+
+  throw new Error(`${ext || '(no extension)'} is not a recognised image type. ${IMAGE_SUPPORTED_HINT}`);
+}
+
 function register(ipcMain) {
   // Open file dialog for supported input formats
   ipcMain.handle('convert-to:open-file', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     return openAndReadFile(win, [
-      { name: 'Supported Formats', extensions: ['docx', 'doc', 'xlsx', 'xls', 'png', 'jpg', 'jpeg', 'bmp', 'gif', 'tiff', 'tif', 'txt', 'html', 'htm', 'csv'] },
+      { name: 'Supported Formats', extensions: imageDialogExtensions().concat(['docx', 'doc', 'xlsx', 'xls', 'txt', 'html', 'htm', 'csv']) },
       { name: 'Word Documents', extensions: ['docx', 'doc'] },
       { name: 'Excel Workbooks', extensions: ['xlsx', 'xls'] },
-      { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tiff', 'tif'] },
+      { name: 'Images', extensions: imageDialogExtensions() },
       { name: 'Text Files', extensions: ['txt'] },
       { name: 'HTML Files', extensions: ['html', 'htm'] },
       { name: 'CSV Files', extensions: ['csv'] },
@@ -107,7 +277,7 @@ function register(ipcMain) {
   ipcMain.handle('convert-to:open-images', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     return openAndReadFile(win, [
-      { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'gif', 'tiff', 'tif'] },
+      { name: 'Images', extensions: imageDialogExtensions() },
     ], true);
   });
 
@@ -138,7 +308,8 @@ function register(ipcMain) {
     let type = 'unknown';
     if (['.docx', '.doc'].includes(ext)) type = 'docx';
     else if (['.xlsx', '.xls'].includes(ext)) type = 'xlsx';
-    else if (['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tiff', '.tif'].includes(ext)) type = 'image';
+    else if (IMAGE_CONVERTIBLE_EXTS.includes(ext)) type = 'image';
+    else if (IMAGE_UNSUPPORTED_EXTS.includes(ext)) type = 'image-unsupported';
     else if (['.txt'].includes(ext)) type = 'txt';
     else if (['.html', '.htm'].includes(ext)) type = 'html';
     else if (['.csv'].includes(ext)) type = 'csv';
@@ -150,42 +321,49 @@ function register(ipcMain) {
   // ============================================================
   ipcMain.handle('convert-to:from-image', async (event, { base64Array, fileNames, pageSize, orientation, margin }) => {
     try {
+      if (!Array.isArray(base64Array) || base64Array.length === 0) {
+        return { success: false, error: 'No images were selected.' };
+      }
       const pdfDoc = await PDFDocument.create();
       const { createCanvas, loadImage } = require('canvas');
 
+      const warnings = [];
+      let pagesAdded = 0;
+
       for (let i = 0; i < base64Array.length; i++) {
-        const imgBuffer = Buffer.from(base64Array[i], 'base64');
-        const ext = path.extname(fileNames[i]).toLowerCase();
+        const fileName = (fileNames && fileNames[i]) || `image-${i + 1}`;
+        const ext = path.extname(fileName).toLowerCase();
+        const displayName = path.basename(fileName);
+        try {
+          const imgBuffer = Buffer.from(base64Array[i], 'base64');
+          if (!imgBuffer.length) throw new Error('file is empty (0 bytes).');
 
-        let image;
-        if (ext === '.png') {
-          image = await pdfDoc.embedPng(imgBuffer);
-        } else if (['.jpg', '.jpeg'].includes(ext)) {
-          image = await pdfDoc.embedJpg(imgBuffer);
-        } else {
-          // BMP, GIF, TIFF — convert via canvas to PNG buffer
-          const img = await loadImage(imgBuffer);
-          const canvas = createCanvas(img.width, img.height);
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0);
-          const pngBuffer = canvas.toBuffer('image/png');
-          image = await pdfDoc.embedPng(pngBuffer);
+          const images = await embedUploadedImage(imgBuffer, ext, pdfDoc, createCanvas, loadImage);
+
+          const size = getPageSize(pageSize || 'A4', orientation || 'portrait');
+          const m = margin || 40;
+          for (const image of images) {
+            const page = pdfDoc.addPage(size);
+            // Calculate scale to fit within margins
+            const maxW = size[0] - m * 2;
+            const maxH = size[1] - m * 2;
+            const scale = Math.min(maxW / image.width, maxH / image.height);
+            const scaledW = image.width * scale;
+            const scaledH = image.height * scale;
+            const x = (size[0] - scaledW) / 2;
+            const y = (size[1] - scaledH) / 2;
+            page.drawImage(image, { x, y, width: scaledW, height: scaledH });
+            pagesAdded++;
+          }
+        } catch (err) {
+          // One bad file must not lose the rest of a batch.
+          console.error(`[convert-to] Skipping ${displayName}:`, err.message);
+          warnings.push(`${displayName}: ${err.message}`);
         }
+      }
 
-        const size = getPageSize(pageSize || 'A4', orientation || 'portrait');
-        const m = margin || 40;
-        const page = pdfDoc.addPage(size);
-
-        // Calculate scale to fit within margins
-        const maxW = size[0] - m * 2;
-        const maxH = size[1] - m * 2;
-        const scale = Math.min(maxW / image.width, maxH / image.height);
-        const scaledW = image.width * scale;
-        const scaledH = image.height * scale;
-        const x = (size[0] - scaledW) / 2;
-        const y = (size[1] - scaledH) / 2;
-
-        page.drawImage(image, { x, y, width: scaledW, height: scaledH });
+      if (!pagesAdded) {
+        return { success: false, error: warnings.join(' ') || 'No images could be converted.' };
       }
 
       const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
@@ -193,7 +371,16 @@ function register(ipcMain) {
         ? fileNames[0].replace(/\.[^.]+$/, '') + '.pdf'
         : 'images_combined.pdf';
 
-      return { success: true, data: { base64: Buffer.from(pdfBytes).toString('base64'), fileName: defaultName } };
+      return {
+        success: true,
+        data: {
+          base64: Buffer.from(pdfBytes).toString('base64'),
+          fileName: defaultName,
+          pages: pagesAdded,
+          skipped: warnings.length,
+          warnings,
+        },
+      };
     } catch (err) {
       console.error('[convert-to] from-image error:', err);
       return { success: false, error: err.message };

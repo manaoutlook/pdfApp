@@ -119,6 +119,19 @@
       return;
     }
 
+    // Real-world formats the main-process decoder cannot read yet
+    // (WebP / HEIC / AVIF / JPEG-2000 / ICO). Fail here with the same
+    // actionable message the handler would otherwise return after conversion.
+    if (sourceFileType === 'image-unsupported') {
+      if (typeof window.SmartPDF.showErrorToast === 'function') {
+        window.SmartPDF.showErrorToast(
+          detectResult.ext.replace('.', '').toUpperCase() +
+          ' images are not supported yet. Export it as PNG or JPG and try again.'
+        );
+      }
+      return;
+    }
+
     // For images, clear batch and add this as first
     if (sourceFileType === 'image') {
       imageBatches = [{ base64: sourceBase64, fileName: sourceFileName }];

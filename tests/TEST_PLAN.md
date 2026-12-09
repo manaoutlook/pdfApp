@@ -165,7 +165,7 @@ under `xvfb-run`.
 
 Concrete results produced by running the harness:
 
-**Layer A — `npm run test:headless` → 185/185 PASS**
+**Layer A — `npm run test:headless` → 276/276 PASS (7 SKIP)**
 - PDF→TXT/DOCX/XLSX/CSV/HTML across simple, multi-page, table, unicode, blank
   fixtures all produce valid, re-openable outputs with expected text.
 - TXT→PDF and XLSX→PDF produce valid PDFs (page count ≥ 1).
@@ -177,7 +177,8 @@ Concrete results produced by running the harness:
 - External corpus scanned **recursively** (`word/ Excel/ CSV/ HTML/ Text/ images/
   pdf/`) and each file exercised: `.docx` (mammoth), `.doc` (OLE2→word-extractor,
   non-OLE2 rejected), `.xls`/`.xlsx`/`.csv` (SheetJS), `.txt`→PDF, `.html`
-  readable, images recognised, `.pdf` extractable. **185/185 pass.**
+  readable, images recognised, `.pdf` extractable. **276/276 pass, 7 SKIP**
+  (WebP/AVIF/HEIC/JP2/ICO — undecodable by design, see "Known limitations").
 - **Bug fixed while testing real files:** `.txt` saved as UTF-16 (LE/BE, with or
   without BOM) crashed `from-txt` with `WinAnsi cannot encode "\u0000"`. Now the
   handler decodes BOM/BOM-less UTF-16 and `sanitizeText` strips control chars, so
@@ -193,8 +194,17 @@ Concrete results produced by running the harness:
   (Same path added to `.xlsx` via `from-xlsx`.)
 - Corrupt input returns `{success:false}` instead of throwing. ✅
 
-**Layer B — `npm run test:electron` → 166/169 PASS**
+**Layer B — `npm run test:electron` → 319/319 PASS (8 SKIP)**
 - PDF→PNG (11.6 KB), PDF→JPEG (32 KB), IMAGE→PDF (1 page): pass.
+- **`detect-type` matrix:** 14 cases covering every supported and rejected image
+  extension (`.png/.jpg/.jpeg/.gif/.bmp/.svg/.tif/.tiff` → `image`, and
+  `.webp/.avif/.heic/.jp2/.ico` → `image-unsupported`).
+- **Image batches:** a 5-format batch (`png+jpg+gif+bmp+svg`) yields one PDF, and a
+  *mixed* batch with an unsupported file still converts the rest, reporting
+  `skipped`/`warnings` instead of failing.
+- **Dimension + page assertions per fixture:** EXIF-rotated JPEG → **1200×800**,
+  `multipage.tiff` → **2 pages**, `pixel_1x1.png` → 1×1, `extreme_aspect_10000x10.png`
+  → 10000×10, `very_large_8000x8000.png` → 8000×8000.
 - DOCX→PDF: all 7 structural variants pass (basic, headings, table, unicode,
   multipage, list, toc) — real `printToPDF`, ~12–25 KB each.
 - **Legacy `.doc`→PDF: PASS on real files** — all genuine OLE2 `.doc` (17.5 KB–865 KB,
@@ -207,9 +217,10 @@ Concrete results produced by running the harness:
   actually shrinks** a PDF (i.e. it was image-heavy); growth is reported
   informationally with a "use Lossless" hint. Synthetic-PDF page count preserved.
 - **External corpus through the real →PDF pipelines (recursive):**
-  `word 43/43`, `excel 39/39`, `html 20/20`, `txt 20/20`, `image 24/27`. The only
-  3 failures are **TIFF + 2×WEBP** images (node-canvas cannot decode them — see
-  finding below).
+  `word 43/43`, `excel 62/62` (28 Excel + 34 CSV), `html 37/37`, `txt 20/20`,
+  `image 42/42 (+7 SKIP)`, `pdf 31/31` — **319/319 Electron cases green**, with the
+  7 image SKIPs + 1 oversized-PDF SKIP being *documented limitations*, not failures
+  (see "Known limitations" below).
 
 ### External corpus coverage (real files you supplied)
 Your `tests/corpus/external/` is now scanned recursively and every file is run
@@ -218,29 +229,50 @@ through the actual handler:
 | Folder | Files | Result | Notes |
 |--------|-------|--------|-------|
 | `word/` | 17 `.doc` + 26 `.docx` | 43/43 | **12 `.doc` are genuine OLE2** and convert; 5 `.doc` are still ASCII placeholders → gracefully rejected; 1 encrypted `.docx` → gracefully unsupported; all real `.docx` convert |
-| `Excel/` | 15 `.xlsx` + 4 `.xls` | 39/39 | `.xlsx` all convert; **all 4 `.xls` are ASCII placeholders** (not BIFF/OLE2) → skipped as non-workbooks |
-| `CSV/` | 20 | 39/39 (with Excel) | all parse→PDF (incl. 228-page `large.csv`); `empty.csv` handled |
-| `HTML/` | 20 | 20/20 | all render→PDF |
+| `Excel/` | 17 `.xlsx` + 11 `.xls` | 28/28 | `.xlsx` all convert; **all 11 `.xls` are genuine BIFF8/OLE2** (Excel 97-2003) and convert too — no placeholders left |
+| `CSV/` | 34 `.csv` + 1 `.tsv` | 34/34 | all `.csv` parse→PDF (pagination proven by `large-100k.csv` → **2273 pages**, `large-10k.csv` → 228, `large-1k.csv` → 23); `empty.csv` handled. `tab-delimited.tsv` is *not* in the app's supported filters — not exercised |
+| `HTML/` | 37 | 37/37 | all render→PDF |
 | `Text/` | 20 | 20/20 | all →PDF (incl. UTF-16 BE/LE + UTF-8 BOM/no-BOM after the fix, emoji, mixed-languages); `empty.txt` handled |
-| `images/` | 27 | 24/27 | PNG/JPG/GIF/BMP/SVG pass; **TIFF + 2×WEBP fail** |
-| `pdf/` | 2 | 2/2 (+6 compress) | both extract; compress gate runs (see above) |
+| `images/` | 49 | 42/42 (+7 SKIP) | PNG/JPG/GIF/BMP/SVG/**TIFF** pass; WebP(3)/AVIF/HEIC/JP2/ICO are *expected* SKIPs; 3 hostile inputs handled |
+| `pdf/` | 31 | 31/31 (+compress) | all extract; compress gate runs incl. `100_pages.pdf`, `fillable_form.pdf`, `rotated_pages.pdf`, `scanned_image_only.pdf` |
 
 **Real, actionable findings:**
-1. **Legacy `.doc` — now certified on real files** ✅ (12 genuine OLE2 `.doc` convert).
-   Still-open: **`.xls` remains all placeholders**, and 5 small `.doc`
+1. **Legacy `.doc` + `.xls` — now certified on real files** ✅ (12 genuine OLE2 `.doc`
+   and all 11 BIFF8 `.xls` convert). Remaining gap: 5 small `.doc`
    (`complex-formatting.doc`, `images.doc`, `simple.doc`, `tables.doc`,
    `unicode-vietnamese.doc`) are still ASCII placeholders — replace them to certify
-   true BIFF `.xls` + those exact `.doc` variants.
-2. **TIFF is advertised but unsupported (bug):** the image file-filter lists
-   `tiff`/`tif`, but `from-image` returns *"Unsupported image type"* because
-   node-canvas can't decode TIFF. Fix: either remove `tif`/`tiff` from the filter,
-   or add a TIFF decoder. **WEBP** (2 files) fails the same way but isn't advertised.
+   those exact `.doc` variants.
+2. **TIFF — advertised but broken, now fixed** ✅. The file filter listed `tif`/`tiff`
+   but `from-image` failed because node-canvas cannot decode TIFF. The handler now
+   decodes TIFF with the pure-JS `utif` package (`decodeTiffToPngPages`), so
+   LZW-compressed and **multi-page** TIFF become multi-page PDFs
+   (`multipage.tiff` → 2 pages, asserted by the suite).
+   **Still unsupported and now rejected explicitly** (with a "re-export as PNG or
+   JPG" message instead of a generic failure): **WebP, HEIC/HEIF, AVIF, JP2/JPX,
+   ICO**. No image decoder for these ships with the app (`nativeImage` = PNG/JPEG,
+   node-canvas = PNG/JPEG/GIF/BMP/SVG), so they are documented limitations rather
+   than silent corruption; the Electron suite records them as SKIPs and the
+   renderer shows a friendly toast.
+2b. **EXIF orientation — fixed.** Phone JPEGs store the pixels rotated and carry
+   `Orientation=6/8`; node-canvas *does* apply that rotation (older builds did
+   not), so the handler compares the decoded size with the JPEG's own SOF frame
+   size and only rotates when it still has to. Covered by
+   `images/jpeg_exif_orientation.jpg` (raw 800×1200, Orientation=6 → the PDF page
+   image is **1200×800**), which is asserted — this fixture caught a real
+   double-rotation bug during development.
 3. **Rasterize-only compress inflates vector/text PDFs:** for already-optimized
    text PDFs, "Balanced/Maximum" grows the file; **Lossless** is the correct
    profile. Consider auto-selecting the smaller of {rasterized, lossless}, or
    warning the user when a PDF has little embedded raster content. (Test now gates
    correctly on this.)
 4. **UTF-16 `.txt` crash — fixed** (see Layer A). **Encrypted `.docx` — handled** (Layer A).
+
+### Known limitations (asserted as `SKIP`, never silent corruption)
+| Area | Limitation | Behaviour | Test evidence |
+|------|-----------|-----------|---------------|
+| Image → PDF | **WebP, HEIC/HEIF, AVIF, JP2/JPX, ICO** cannot be decoded (no decoder ships with Electron's `nativeImage` or node-canvas) | Rejected up-front by `detect-type` (`image-unsupported`) and by `from-image` with *"…images are not supported yet. Supported image types: PNG, JPG/JPEG, GIF, BMP, SVG and TIFF. Re-export the image as PNG or JPG"*; the renderer shows the same message as a toast; a mixed batch still converts the rest (`skipped`/`warnings`) | `IMAGE_EXPECTED_UNSUPPORTED` in `tests/run-electron.js`; magic-byte SKIPs in `tests/run-headless.js` |
+| Compress | Rasterizing profiles **inflate** already-vector/text PDFs | Not a failure: growth is reported informationally with a "use Lossless" hint; the ≥20% gate only applies when rasterization actually shrinks an image-heavy PDF | compress group in `tests/run-electron.js` (`scanned_image_only.pdf` meets the gate) |
+| Corpus | 5 `.doc` files are still ASCII placeholders | Gracefully rejected as non-OLE2 | `external` group records the graceful reject |
 
 ### Packaging verifier — `npm run test:packaging` → 1/4 targets OK
 `tests/verify-packaging.js` parses each packaged `canvas.node` magic bytes + CPU

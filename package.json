@@ -6,6 +6,7 @@
   "scripts": {
     "start": "electron .",
     "test:fixtures": "node tests/lib/corpus.js",
+    "fixtures:regenerate": "python3 tests/lib/gen-image-fixtures.py && node tests/lib/gen-pdf-fixtures.js && python3 tests/lib/gen-pdf-fixtures.py",
     "test:headless": "node tests/run-headless.js",
     "test:electron": "electron tests/run-electron.js",
     "test:packaging": "node tests/verify-packaging.js",
@@ -145,6 +146,7 @@
     "officecrypto-tool": "^0.0.19",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "2.13.216",
+    "utif": "^3.1.0",
     "word-extractor": "^1.0.4",
     "xlsx": "^0.18.5"
   }

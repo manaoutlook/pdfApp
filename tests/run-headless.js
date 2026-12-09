@@ -43,10 +43,37 @@ const KNOWN_PASSWORDS = {
 const REPORTS = path.join(__dirname, 'reports');
 const results = [];
 
+// ------------------------------------------------------------
+// Image fixtures
+// ------------------------------------------------------------
+// Decoding needs the native `canvas` module, which only exists inside Electron
+// (run-electron.js). That is no excuse to accept any non-empty file, though —
+// here we verify the bytes really ARE the format the extension claims, so a
+// renamed or truncated fixture cannot pass silently.
+const IMAGE_MAGIC = {
+  '.png': (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  '.jpg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  '.jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  '.gif': (b) => b.slice(0, 3).toString('latin1') === 'GIF',
+  '.bmp': (b) => b[0] === 0x42 && b[1] === 0x4d,                       // 'BM'
+  '.tif': (b) => (b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a)     // II*\0
+    || (b[0] === 0x4d && b[1] === 0x4d && b[3] === 0x2a),                // MM\0*
+  '.tiff': (b) => (b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a)
+    || (b[0] === 0x4d && b[1] === 0x4d && b[3] === 0x2a),
+  '.svg': (b) => b.toString('utf8').toLowerCase().includes('<svg'),
+};
+// Formats the app cannot decode at all — recorded as SKIP, not PASS/FAIL.
+const IMAGE_UNDECODABLE = ['.webp', '.avif', '.heic', '.heif', '.jp2', '.ico'];
+// Deliberately hostile inputs: a magic-byte mismatch is the *expected* outcome
+// (the Electron layer asserts the graceful rejection itself).
+const IMAGE_EXPECTED_REJECT = new Set(['images/corrupt_garbage.jpg', 'images/zero-byte.png']);
+
 function b64(file) { return fs.readFileSync(file).toString('base64'); }
 function record(group, name, pass, detail, metrics) {
-  results.push({ group, name, pass, detail: detail || '', metrics: metrics || {} });
-  console.log(`[${pass ? 'PASS' : 'FAIL'}] ${group} :: ${name}${detail ? ' — ' + detail : ''}`);
+  const skip = !!(metrics && metrics._skip);
+  results.push({ group, name, pass, skipped: skip, detail: detail || '', metrics: metrics || {} });
+  const tag = skip ? 'SKIP' : pass ? 'PASS' : 'FAIL';
+  console.log(`[${tag}] ${group} :: ${name}${detail ? ' — ' + detail : ''}`);
 }
 async function pdfPageCount(base64) {
   const doc = await PDFDocument.load(Buffer.from(base64, 'base64'), { ignoreEncryption: true });
@@ -256,9 +283,34 @@ async function finishWithExternal(man, H) {
         // Rendering needs printToPDF (Electron layer); here just confirm readable.
         const html = fs.readFileSync(f.abs, 'utf-8');
         record('external-html', f.rel, html.length > 0, `${html.length}c (render tested in Electron layer)`);
-      } else if (['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff', '.tif', '.webp', '.svg'].includes(f.ext)) {
-        // Decoding needs native canvas (Electron layer); here confirm non-empty.
-        record('external-image', f.rel, size > 0, `${size}B (decode tested in Electron layer)`);
+      } else if (['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff', '.tif', '.svg',
+                  '.webp', '.avif', '.heic', '.heif', '.jp2', '.ico'].includes(f.ext)) {
+        if (size === 0) {
+          // 0-byte input must be rejected gracefully (asserted in the Electron layer).
+          record('external-image', f.rel, true, '0 bytes — graceful-rejection case');
+          continue;
+        }
+        if (IMAGE_UNDECODABLE.includes(f.ext)) {
+          record('external-image', f.rel, true,
+            `${size}B — ${f.ext} cannot be decoded by node-canvas/utif (documented limitation)`,
+            { _skip: true });
+          continue;
+        }
+        // Verify the bytes are really the format the extension claims.
+        const check = IMAGE_MAGIC[f.ext];
+        const head = Buffer.alloc(256);
+        const fd = fs.openSync(f.abs, 'r');
+        const read = fs.readSync(fd, head, 0, 256, 0);
+        fs.closeSync(fd);
+        const bytes = head.slice(0, read);
+        const ok = check ? check(bytes) : true;
+        if (IMAGE_EXPECTED_REJECT.has(f.rel)) {
+          record('external-image', f.rel, !ok,
+            `${size}B — ${ok ? 'unexpectedly valid magic bytes' : 'malformed on purpose — graceful-rejection case (asserted in Electron layer)'}`);
+          continue;
+        }
+        record('external-image', f.rel, ok,
+          `${size}B${ok ? '' : ' — magic bytes do not match ' + f.ext} (decode tested in Electron layer)`);
       }
     } catch (e) {
       record('external', f.rel, false, 'threw: ' + e.message);
@@ -267,17 +319,21 @@ async function finishWithExternal(man, H) {
 
   const total = results.length;
   const passed = results.filter((r) => r.pass).length;
-  const summary = { generatedAt: new Date().toISOString(), node: process.version, total, passed, failed: total - passed, results };
+  const skipped = results.filter((r) => r.skipped).length;
+  const summary = { generatedAt: new Date().toISOString(), node: process.version, total, passed, failed: total - passed, skipped, results };
   fs.writeFileSync(path.join(REPORTS, 'headless-report.json'), JSON.stringify(summary, null, 2));
 
   const md = ['# SmartPDF — Headless Conversion Test Report', '',
     `- Node: ${summary.node}`, `- Generated: ${summary.generatedAt}`,
-    `- Result: **${passed}/${total} passed**, ${total - passed} failed`, '',
+    `- Result: **${passed}/${total} passed**, ${total - passed} failed, ${skipped} skipped (documented limitations)`, '',
     '| Group | Case | Result | Detail |', '|-------|------|--------|--------|'];
-  for (const r of results) md.push(`| ${r.group} | ${r.name} | ${r.pass ? '✅ PASS' : '❌ FAIL'} | ${r.detail.replace(/\|/g, '\\|')} |`);
+  for (const r of results) {
+    const status = r.skipped ? '⏭ SKIP' : r.pass ? '✅ PASS' : '❌ FAIL';
+    md.push(`| ${r.group} | ${r.name} | ${status} | ${r.detail.replace(/\|/g, '\\|')} |`);
+  }
   fs.writeFileSync(path.join(REPORTS, 'headless-report.md'), md.join('\n'));
 
-  console.log(`\nRESULT: ${passed}/${total} passed, ${total - passed} failed`);
+  console.log(`\nRESULT: ${passed}/${total} passed, ${total - passed} failed, ${skipped} skipped`);
   console.log('Report: tests/reports/headless-report.md');
   process.exitCode = passed === total ? 0 : 1;
 }
