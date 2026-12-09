@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- ============================================================
+     SmartPDF test fixture — drives the shared ContinuousPdfViewer
+     inside a real Chromium renderer (see tests/run-viewer.js).
+     ============================================================ -->
+<html>
+<head><meta charset="utf-8"><title>viewer tab-switch fixture</title>
+  <link rel="stylesheet" href="../../renderer/styles/global.css">
+</head>
+<body>
+  <div class="feature-main" id="featureMain" style="height:600px">
+    <div id="container" class="pdf-pages-scroll" style="height:400px"></div>
+  </div>
+
+  <!-- Shared status bar (same ids as renderer/index.html; icons omitted) -->
+  <div class="global-status-bar hidden" id="globalStatusBar">
+    <div class="status-bar-group">
+      <button class="status-bar-btn" id="statusBtnPrevPage" disabled>prev</button>
+      <span class="status-bar-page-info" id="statusPageInfo">Page — / —</span>
+      <button class="status-bar-btn" id="statusBtnNextPage" disabled>next</button>
+    </div>
+    <div class="status-bar-group">
+      <button class="status-bar-btn" id="statusBtnZoomOut" disabled>-</button>
+      <span class="status-bar-zoom-label" id="statusZoomLabel">100%</span>
+      <button class="status-bar-btn" id="statusBtnZoomIn" disabled>+</button>
+    </div>
+    <div class="status-bar-group">
+      <button class="status-bar-btn" id="statusBtnFitPage" disabled>fit page</button>
+      <button class="status-bar-btn" id="statusBtnFitHeight" disabled>fit height</button>
+      <button class="status-bar-btn" id="statusBtnFitWidth" disabled>fit width</button>
+      <button class="status-bar-btn" id="statusBtnActualSize" disabled>1:1</button>
+    </div>
+    <div class="status-bar-group status-bar-right">
+      <button class="status-bar-btn" id="statusBtnSinglePage" aria-pressed="false" disabled>single</button>
+      <button class="status-bar-btn" id="statusBtnTwoPage" aria-pressed="false" disabled>two</button>
+      <button class="status-bar-btn" id="statusBtnScrollToggle" aria-pressed="true" disabled>scroll</button>
+    </div>
+  </div>
+
+  <script src="../../renderer/shared/components/continuous-pdf-viewer.js"></script>
+  <script src="../../renderer/shared/components/status-bar.js"></script>
+  <script src="../../renderer/shared/components/document-controls.js"></script>
+  <script src="./viewer-tabs-page.js"></script>
+</body>
+</html>

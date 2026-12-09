@@ -9,12 +9,27 @@
     "fixtures:regenerate": "python3 tests/lib/gen-image-fixtures.py && node tests/lib/gen-pdf-fixtures.js && python3 tests/lib/gen-pdf-fixtures.py",
     "test:headless": "node tests/run-headless.js",
     "test:electron": "electron tests/run-electron.js",
+    "test:viewer": "electron tests/run-viewer.js",
+    "test:tabs": "electron tests/run-e2e-tabs.js",
     "test:packaging": "node tests/verify-packaging.js",
+    "test:licensing": "node tests/licensing.test.js",
     "test:all": "node tests/run-headless.js && electron tests/run-electron.js",
+    "license:keypair": "node scripts/generate-license-keypair.js",
+    "license:issue": "node scripts/issue-license.js",
+    "license:studio": "electron tools/license-studio",
+    "license:studio:start": "bash tools/license-studio/start_license.sh",
+    "license:studio:stop": "bash tools/license-studio/stop_license.sh",
+    "license:studio:test": "node tools/license-studio/smoke-test.js",
     "pack": "electron-builder --dir",
+    "predist:win": "node scripts/mark-build-output-unindexed.js",
     "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac --dir && bash scripts/postbuild-macos.sh dist/mac-arm64/SmartPDF.app && bash scripts/postbuild-macos.sh dist/mac/SmartPDF.app && echo '--- Build complete ---'",
+    "postdist:win": "node scripts/park-unpacked.js win-unpacked",
+    "predist:mac": "node scripts/mark-build-output-unindexed.js",
+    "predist:linux": "node scripts/mark-build-output-unindexed.js",
+    "dist:mac": "electron-builder --mac --dir && for app in \"dist/mac-arm64/SmartPDF.app\" \"dist/mac/SmartPDF.app\"; do if [ -d \"$app\" ]; then bash scripts/postbuild-macos.sh \"$app\"; fi; done; echo '--- Build complete ---'",
+    "postdist:mac": "node scripts/park-unpacked.js mac-arm64 mac",
     "dist:linux": "electron-builder --linux && bash scripts/postbuild-linux.sh",
+    "postdist:linux": "node scripts/park-unpacked.js linux-unpacked",
     "dist:current": "bash scripts/build-all.sh current",
     "dist:all": "bash scripts/build-all.sh",
     "postinstall": "electron-builder install-app-deps && node scripts/postinstall.js",
@@ -32,7 +47,8 @@
       "main/**/*",
       "renderer/**/*",
       "assets/**/*",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!tools/**"
     ],
     "extraResources": [
       {
@@ -66,7 +82,8 @@
       "deleteAppDataOnUninstall": false,
       "displayLanguageSelector": false,
       "menuCategory": "Office",
-      "warningsAsErrors": false
+      "warningsAsErrors": false,
+      "include": "build/installer.nsh"
     },
     "mac": {
       "target": [

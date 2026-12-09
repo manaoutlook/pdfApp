@@ -18,6 +18,7 @@
   let pdfTabs = null;
   let pdfViewer = null;
   let scale = 1.5;
+  let docControls = null;   // Shared DocumentControls (zoom / fit / page view)
 
   let mergeFiles = [];          // { filePath, fileName, data (base64), pages, sizeBytes }
   let selectedIndex = -1;
@@ -96,6 +97,7 @@
     dom.pdfPageContainer.classList.remove('hidden');
     updatePreviewInfo(tab);
     pdfViewer.renderAllPages(tab);
+    if (docControls) docControls.refreshForTab(tab);
     if (typeof window.SmartPDF.updatePageNavSidebar === 'function') {
       window.SmartPDF.updatePageNavSidebar();
     }
@@ -104,6 +106,38 @@
   function updatePreviewInfo(tab) {
     dom.pageInfoBottom.textContent = 'Page ' + tab.currentPage + ' / ' + tab.totalPages;
     dom.previewFileName.textContent = '📄 Preview: ' + tab.fileName;
+  }
+
+  // ------------------------------------------------------------
+  // Status bar controls (zoom, fit, single/two page, scrolling)
+  // Shared behaviour for every viewer feature.
+  // ------------------------------------------------------------
+  function createDocumentControls() {
+    var sb = window.SmartPDF && window.SmartPDF.sharedStatusBar
+      ? window.SmartPDF.sharedStatusBar
+      : null;
+
+    if (!window.SmartPDF || typeof window.SmartPDF.DocumentControls !== 'function') {
+      if (sb) {
+        sb.onPrevPage = function () {
+          if (pdfViewer && pdfViewer.prevPage()) { var t = getActiveTab(); if (t) updatePreviewInfo(t); }
+        };
+        sb.onNextPage = function () {
+          if (pdfViewer && pdfViewer.nextPage()) { var t = getActiveTab(); if (t) updatePreviewInfo(t); }
+        };
+      }
+      return;
+    }
+
+    docControls = new window.SmartPDF.DocumentControls({
+      viewer: pdfViewer,
+      statusBar: sb,
+      getTab: getActiveTab,
+      featureMain: document.querySelector('.feature-main'),
+      initialScale: scale,
+      onScaleChange: function (newScale) { scale = newScale; },
+      onPageChange: function (tab) { if (tab) updatePreviewInfo(tab); },
+    });
   }
 
   // ============================================================
@@ -548,6 +582,7 @@
     }
 
     initPdfViewer();
+    createDocumentControls();
     bindEvents();
     updateStatsAndButtons();
 
@@ -562,29 +597,16 @@
     if (typeof window.SmartPDF.setPageNav === 'function') {
       window.SmartPDF.setPageNav(function () {
         var tab = getActiveTab();
-        if (tab && pdfViewer) {
-          if (pdfViewer.getPageWrappers().size === 0 && tab.pdfDoc) {
-            onTabLoaded(tab);
-          } else {
-            pdfViewer.scrollToPage(tab.currentPage, true);
-          }
+        if (!tab || !pdfViewer) return;
+        // Tab switched and its document is still opening (lazy load)
+        if (!tab.pdfDoc) { pdfViewer.clearAllPages(); return; }
+        if (!pdfViewer.isRenderedFor(tab)) {
+          // Active tab changed: container still holds another PDF's pages
+          onTabLoaded(tab);
+        } else {
+          pdfViewer.scrollToPage(tab.currentPage, true);
         }
       }, renderThumbnails);
-    }
-
-    // Wire shared status bar
-    var sb = window.SmartPDF && window.SmartPDF.sharedStatusBar ? window.SmartPDF.sharedStatusBar : null;
-    if (sb) {
-      sb.onPrevPage = function () {
-        if (pdfViewer && pdfViewer.prevPage()) {
-          var t = getActiveTab(); if (t) updatePreviewInfo(t);
-        }
-      };
-      sb.onNextPage = function () {
-        if (pdfViewer && pdfViewer.nextPage()) {
-          var t = getActiveTab(); if (t) updatePreviewInfo(t);
-        }
-      };
     }
 
     var existingTab = getActiveTab();

@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { install, handlers, ipcMain } = require('./lib/electron-stub');
 install();
 
@@ -211,6 +212,28 @@ function listExternal() {
     const out = await H('convert:to-txt')({}, { base64: corrupt, fileName: 'corrupt.pdf' });
     record('robustness', 'corrupt-pdf-returns-error', out.success === false,
       out.success ? 'unexpectedly succeeded' : 'returned success:false (no throw)');
+  }
+
+  // ---------- Licensing (trial / activation) ----------
+  // The licensing modules are pure Node, so their own test file runs as a
+  // child process and its summary is folded into this report.
+  {
+    const run = spawnSync(process.execPath, [path.join(__dirname, 'licensing.test.js')], {
+      encoding: 'utf8',
+      cwd: path.join(__dirname, '..'),
+    });
+    const output = (run.stdout || '') + (run.stderr || '');
+    const num = (label) => {
+      const m = output.match(new RegExp('(?:#|ℹ)\\s*' + label + '\\s+(\\d+)'));
+      return m ? Number(m[1]) : null;
+    };
+    const pass = num('pass');
+    const fail = num('fail');
+    record('licensing', 'trial + licence unit tests', run.status === 0 && fail === 0,
+      pass === null
+        ? 'could not run tests/licensing.test.js'
+        : `pass=${pass} fail=${fail === null ? '?' : fail}`,
+      { pass, fail });
   }
 
   await finishWithExternal(man, H);

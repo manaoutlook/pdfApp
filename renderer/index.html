@@ -7,14 +7,14 @@
   <!-- Cross-platform favicon:
        SVG for modern browsers (Chrome, Firefox, Edge)
        image/png fallback included for Windows/Linux -->
-  <link rel="icon" type="image/svg+xml" href="../assets/logo2-pdf-shield-red.svg">
+  <link rel="icon" type="image/svg+xml" href="../assets/logo-smartpdf.svg">
   <link rel="alternate icon" type="image/png" sizes="32x32" href="../assets/logo.png">
   <link rel="stylesheet" href="styles/global.css">
 </head>
 <body>
   <!-- Top Toolbar -->
   <div class="toolbar">
-    <img src="../assets/logo2-pdf-shield-red.svg" alt="SmartPDF Logo" class="toolbar-logo"/>
+    <img src="../assets/logo-smartpdf.svg" alt="SmartPDF Logo" class="toolbar-logo"/>
     <h1>SmartPDF</h1>
     <div class="toolbar-nav" id="toolbarNav">
       <button class="toolbar-nav-btn active" data-feature="preview">
@@ -47,10 +47,15 @@
       </button>
     </div>
     <div class="spacer"></div>
+    <button class="license-badge" id="licenseBadge" type="button" title="Licence status — click to activate">
+      <span class="license-badge-dot"></span>
+      <span id="licenseBadgeText">Licence</span>
+    </button>
     <div id="featureMeta" class="feature-meta"></div>
   </div>
 
   <!-- Global PDF Tab Bar (persists across features) -->
+  <!-- The “＋” add-PDF button is rendered by PdfTabs right after the last tab -->
   <div class="global-tab-bar" id="globalTabBar" style="display:none;">
     <div class="pdf-tab-scroll" id="globalTabScroll"></div>
   </div>
@@ -118,6 +123,34 @@
       </button>
       <button class="status-bar-btn" id="statusBtnActualSize" title="Actual Size 1:1 (Ctrl+0)" disabled>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><text x="2" y="12" font-size="10" font-weight="bold" fill="currentColor">1:1</text></svg>
+      </button>
+    </div>
+
+    <div class="status-bar-divider"></div>
+
+    <!-- View Mode Controls (single page / two page / scrolling) -->
+    <div class="status-bar-group status-bar-right">
+      <button class="status-bar-btn" id="statusBtnSinglePage" title="Single Page View" aria-pressed="false" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+          <rect x="4.2" y="1.6" width="7.6" height="12.8" rx="1.2"/>
+          <line x1="6.3" y1="4.6" x2="9.7" y2="4.6"/>
+          <line x1="6.3" y1="7" x2="9.7" y2="7"/>
+          <line x1="6.3" y1="9.4" x2="8.7" y2="9.4"/>
+        </svg>
+      </button>
+      <button class="status-bar-btn" id="statusBtnTwoPage" title="Two Page View" aria-pressed="false" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+          <rect x="0.8" y="2" width="6.2" height="12" rx="1.2"/>
+          <rect x="9" y="2" width="6.2" height="12" rx="1.2"/>
+        </svg>
+      </button>
+      <button class="status-bar-btn" id="statusBtnScrollToggle" title="Disable Scrolling" aria-pressed="false" disabled>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2.4" y="1.6" width="11.2" height="12.8" rx="1.2"/>
+          <path d="M8 4.6v6.8"/>
+          <path d="M6.1 6.4 8 4.5l1.9 1.9"/>
+          <path d="M6.1 9.6 8 11.5l1.9-1.9"/>
+        </svg>
       </button>
     </div>
   </div>

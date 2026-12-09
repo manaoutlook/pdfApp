@@ -1,8 +1,19 @@
 node_modules/
 dist/
-build/
+build/*
 *.log
 .DS_Store
 Thumbs.db
 !.gitkeep
 .run/
+
+# The NSIS installer customisation IS source code, keep it
+!build/installer.nsh
+
+# Vendor-only licence signing key — NEVER commit
+scripts/keys/
+
+# Vendor-only licence issuing interface (License Studio) — lives on the
+# vendor machine only; also excluded from electron-builder via "!tools/**".
+tools/license-studio/
+

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartPDF — Licence Activation</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo-smartpdf.svg">
+  <link rel="stylesheet" href="styles/license.css">
+</head>
+<body>
+  <header class="lic-header">
+    <img src="../assets/logo-smartpdf.svg" alt="SmartPDF" class="lic-logo">
+    <div>
+      <h1>SmartPDF</h1>
+      <p>Licence &amp; activation</p>
+    </div>
+  </header>
+
+  <main class="lic-body">
+    <section class="lic-card" id="statusCard">
+      <div class="lic-status-row">
+        <span class="lic-pill" id="statusPill">Checking…</span>
+        <span class="lic-checked" id="checkedAt"></span>
+      </div>
+      <h2 id="statusTitle">Reading licence status…</h2>
+      <p id="statusSub" class="lic-sub"></p>
+      <div class="lic-license-details" id="licenseDetails" hidden></div>
+    </section>
+
+    <section class="lic-warning" id="warningBox" hidden></section>
+
+    <section class="lic-section">
+      <h3>Activation key</h3>
+      <p class="lic-hint">
+        Paste the licence key you received from SmartPDF. Activation works fully offline —
+        no internet connection is required.
+      </p>
+      <textarea id="keyInput" class="lic-key" spellcheck="false" autocomplete="off"
+                placeholder="SPDF1.…"></textarea>
+      <div class="lic-actions">
+        <button id="activateBtn" class="lic-btn lic-btn-primary">Activate</button>
+        <button id="deactivateBtn" class="lic-btn lic-btn-ghost" hidden>Remove licence</button>
+      </div>
+      <div id="message" class="lic-message" hidden></div>
+    </section>
+
+    <section class="lic-section lic-machine">
+      <h3>This computer</h3>
+      <p class="lic-hint">
+        If your licence is bound to this machine, quote this id when requesting a key.
+      </p>
+      <div class="lic-machine-row">
+        <code id="machineId">—</code>
+        <button id="copyBtn" class="lic-btn lic-btn-ghost lic-btn-small" type="button">Copy</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="lic-footer">
+    <button id="continueBtn" class="lic-btn lic-btn-secondary" hidden>Continue</button>
+    <button id="closeBtn" class="lic-btn lic-btn-ghost">Close</button>
+    <span class="lic-version" id="versionLabel"></span>
+  </footer>
+
+  <script src="license.js"></script>
+</body>
+</html>

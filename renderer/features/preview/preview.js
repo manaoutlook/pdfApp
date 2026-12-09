@@ -10,17 +10,10 @@
   const { ipcRenderer } = require('electron');
 
   // ============================================================
-  // Zoom Modes
+  // Zoom / page-view state
+  // The behaviour lives in the shared DocumentControls module; Preview
+  // keeps a copy of the scale only for its own sidebar label.
   // ============================================================
-  const ZOOM_MODE = {
-    CUSTOM: 'custom',
-    FIT_PAGE: 'fitPage',
-    FIT_HEIGHT: 'fitHeight',
-    FIT_WIDTH: 'fitWidth',
-    ACTUAL: 'actual',
-  };
-
-  const ZOOM_STEPS = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
   const DEFAULT_SCALE = 1.0;
 
   const RECENT_FILES_STORAGE_KEY = 'smartpdf-preview-recent-files';
@@ -33,8 +26,11 @@
   let pdfViewer = null;    // ContinuousPdfViewer instance
   let recentFiles = [];
   let scale = DEFAULT_SCALE;
-  let zoomMode = ZOOM_MODE.CUSTOM;
   let statusBar = null;    // Shared singleton from window.SmartPDF.sharedStatusBar
+  let docControls = null;  // window.SmartPDF.DocumentControls (status bar behaviour)
+  // True while a document tab is open — the Recent Files list is only a
+  // helper for the empty state, so it is hidden as soon as a PDF is shown.
+  let hasOpenTab = false;
 
   function getStatusBar() {
     return window.SmartPDF && window.SmartPDF.sharedStatusBar ? window.SmartPDF.sharedStatusBar : null;
@@ -101,14 +97,41 @@
   function updateTabInfo(tab) {
     dom.pageInfoBottom.textContent = `Page ${tab.currentPage} / ${tab.totalPages}`;
     dom.fileName.textContent = `📄 ${tab.fileName}`;
-    // Update shared status bar
-    if (statusBar && tab) {
-      statusBar.setPage(tab.currentPage, tab.totalPages);
-      statusBar.show();
-      statusBar.setFitEnabled(true);
-      statusBar.setZoom(scale);
-      statusBar.updateZoomButtons(scale);
+    // Reflection onto the shared status bar is handled by DocumentControls.
+    if (docControls) docControls.syncStatusBar();
+  }
+
+  // ============================================================
+  // Status bar / page-view controls — shared DocumentControls module
+  // (zoom, fit, single/two page, scrolling, persistence)
+  // ============================================================
+  function createDocumentControls() {
+    if (!window.SmartPDF || typeof window.SmartPDF.DocumentControls !== 'function') {
+      console.warn('[preview] DocumentControls module unavailable — status bar stays disabled');
+      return;
     }
+
+    docControls = new window.SmartPDF.DocumentControls({
+      viewer: pdfViewer,
+      statusBar: statusBar,
+      getTab: getActiveTab,
+      featureMain: document.querySelector('.feature-main'),
+      initialScale: DEFAULT_SCALE,
+      onScaleChange: (newScale) => {
+        scale = newScale;
+        updateZoomLabel();
+      },
+      onPageChange: (tab) => {
+        if (tab) updateSidebarInfo(tab);
+        if (typeof window.SmartPDF.updatePageNavSidebar === 'function') {
+          window.SmartPDF.updatePageNavSidebar();
+        }
+      },
+    });
+
+    // The module may restore a persisted scale (or a fit) — mirror it locally
+    scale = docControls.getState().scale;
+    updateZoomLabel();
   }
 
   // ============================================================
@@ -143,7 +166,8 @@
   function renderRecentFiles() {
     if (!dom.recentList || !dom.recentSection) return;
     dom.recentList.innerHTML = '';
-    if (recentFiles.length === 0) { dom.recentSection.style.display = 'none'; return; }
+    // The list belongs to the empty state only
+    if (recentFiles.length === 0 || hasOpenTab) { dom.recentSection.style.display = 'none'; return; }
     dom.recentSection.style.display = '';
     recentFiles.forEach((file) => {
       const item = document.createElement('div');
@@ -205,7 +229,14 @@
   // ============================================================
   // PDF Loading
   // ============================================================
+  // Opens the multi-select dialog; every chosen PDF becomes its own tab.
+  // Delegates to the shared app-shell opener so the menu, the tab-bar
+  // “＋” button and this toolbar button all behave identically.
   async function openPdfDialog() {
+    if (typeof window.SmartPDF.openPdfFilesFromDialog === 'function') {
+      await window.SmartPDF.openPdfFilesFromDialog();
+      return;
+    }
     const result = await ipcRenderer.invoke('preview:open-pdf');
     if (!result || !pdfTabs) return;
     if (!Array.isArray(result)) {
@@ -217,12 +248,15 @@
 
   // Call this when a new tab is loaded (from any source)
   function onTabLoaded(tab) {
+    hasOpenTab = true;
     dom.pdfPageContainer.classList.remove('hidden');
     dom.pdfDropArea.classList.add('hidden');
+    renderRecentFiles(); // hide the Recent Files list while a PDF is open
     updateTabInfo(tab);
     updateSidebarInfo(tab);
     if (tab.filePath) addRecentFile(tab.filePath);
     pdfViewer.renderAllPages(tab);
+    if (docControls) docControls.refreshForTab(tab);
     if (typeof window.SmartPDF.updatePageNavSidebar === 'function') {
       window.SmartPDF.updatePageNavSidebar();
     }
@@ -233,17 +267,21 @@
     if (!pdfViewer) return;
     const tab = getActiveTab();
     if (!tab) {
+      hasOpenTab = false;
+      pdfViewer.clearAllPages();
       dom.pdfPageContainer.classList.add('hidden');
       dom.pdfDropArea.classList.remove('hidden');
       resetSidebarInfo();
-      if (statusBar) { statusBar.hide(); statusBar.setFitEnabled(false); }
+      renderRecentFiles();
+      if (docControls) docControls.refreshForTab(null);
+      else if (statusBar) { statusBar.hide(); statusBar.setFitEnabled(false); }
       return;
     }
     onTabLoaded(tab);
   }
 
   // ============================================================
-  // Zoom Utilities
+  // Zoom label (zoom itself lives in DocumentControls)
   // ============================================================
   function updateZoomLabel() {
     const pct = Math.round(scale * 100);
@@ -252,59 +290,6 @@
       statusBar.setZoom(scale);
       statusBar.updateZoomButtons(scale);
     }
-  }
-
-  function getNextZoomStep(currentScale, direction) {
-    const currentPct = Math.round(currentScale * 100);
-    if (direction > 0) {
-      for (const step of ZOOM_STEPS) { if (Math.round(step * 100) > currentPct) return step; }
-      return ZOOM_STEPS[ZOOM_STEPS.length - 1];
-    } else {
-      for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) { if (Math.round(ZOOM_STEPS[i] * 100) < currentPct) return ZOOM_STEPS[i]; }
-      return ZOOM_STEPS[0];
-    }
-  }
-
-  function zoomIn() {
-    scale = getNextZoomStep(scale, 1);
-    zoomMode = ZOOM_MODE.CUSTOM;
-    updateZoomLabel();
-    if (pdfViewer) { pdfViewer.scale = scale; const tab = getActiveTab(); if (tab) pdfViewer.renderAllPages(tab); }
-  }
-
-  function zoomOut() {
-    scale = getNextZoomStep(scale, -1);
-    zoomMode = ZOOM_MODE.CUSTOM;
-    updateZoomLabel();
-    if (pdfViewer) { pdfViewer.scale = scale; const tab = getActiveTab(); if (tab) pdfViewer.renderAllPages(tab); }
-  }
-
-  async function computeFitScale(tab, mode) {
-    if (!tab || !tab.pdfDoc) return DEFAULT_SCALE;
-    const page = await tab.pdfDoc.getPage(tab.currentPage);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const featureMain = document.querySelector('.feature-main');
-    if (!featureMain) return DEFAULT_SCALE;
-    const style = window.getComputedStyle(featureMain);
-    const paddingH = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-    const paddingV = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const availableWidth = featureMain.clientWidth - paddingH - 40;
-    const availableHeight = featureMain.clientHeight - paddingV - 80;
-    if (availableWidth <= 0 || availableHeight <= 0) return DEFAULT_SCALE;
-    switch (mode) {
-      case ZOOM_MODE.FIT_PAGE: return Math.min(availableWidth / baseViewport.width, availableHeight / baseViewport.height);
-      case ZOOM_MODE.FIT_HEIGHT: return availableHeight / baseViewport.height;
-      case ZOOM_MODE.FIT_WIDTH: return availableWidth / baseViewport.width;
-      case ZOOM_MODE.ACTUAL: return 1.0;
-      default: return scale;
-    }
-  }
-
-  async function applyFit(mode) {
-    const tab = getActiveTab(); if (!tab) return;
-    zoomMode = mode; scale = await computeFitScale(tab, mode); updateZoomLabel();
-    if (statusBar) { statusBar.setZoom(scale); statusBar.updateZoomButtons(scale); }
-    if (pdfViewer) { pdfViewer.scale = scale; pdfViewer.renderAllPages(tab); }
   }
 
   // ============================================================
@@ -353,16 +338,6 @@
     });
     dom.pdfDropArea.addEventListener('click', openPdfDialog);
     dom.openPdfBtn.addEventListener('click', openPdfDialog);
-    featureMain.addEventListener('wheel', (e) => {
-      if (e.ctrlKey || e.metaKey) { e.preventDefault(); e.deltaY < 0 ? zoomIn() : zoomOut(); }
-    }, { passive: false });
-    document.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
-      if (!getActiveTab()) return;
-      if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomIn(); }
-      if ((e.ctrlKey || e.metaKey) && e.key === '-') { e.preventDefault(); zoomOut(); }
-      if ((e.ctrlKey || e.metaKey) && e.key === '0') { e.preventDefault(); applyFit(ZOOM_MODE.ACTUAL); }
-    });
     dom.recentClear.addEventListener('click', clearRecentFiles);
 
     // Feature sidebar toggle
@@ -375,8 +350,7 @@
       });
     }
     window.addEventListener('resize', () => {
-      const tab = getActiveTab(); if (!tab || !pdfViewer) return;
-      if (zoomMode !== ZOOM_MODE.CUSTOM) applyFit(zoomMode);
+      if (docControls) docControls.handleResize();
     });
   }
 
@@ -400,6 +374,7 @@
 
     loadRecentFiles();
     initPdfViewer();
+    createDocumentControls();
     bindEvents();
     resetSidebarInfo();
     renderRecentFiles();
@@ -411,32 +386,28 @@
       return originalGoToPage(pageNum);
     };
 
-    // Register the global zoom change handler for the status bar
-    window.SmartPDF.onGlobalZoomChange = function(newScale, mode) {
-      if (mode === 'custom') {
-        scale = newScale;
-        zoomMode = ZOOM_MODE.CUSTOM;
-        updateZoomLabel();
-        if (pdfViewer) { pdfViewer.scale = scale; const tab = getActiveTab(); if (tab) pdfViewer.renderAllPages(tab); }
-      } else {
-        // fit modes
-        const modeMap = { fitPage: ZOOM_MODE.FIT_PAGE, fitHeight: ZOOM_MODE.FIT_HEIGHT, fitWidth: ZOOM_MODE.FIT_WIDTH, actual: ZOOM_MODE.ACTUAL };
-        applyFit(modeMap[mode] || ZOOM_MODE.ACTUAL);
-      }
-    };
+    // Zoom, fit and page-view (Single / Two page / scrolling) handlers are
+    // owned by the shared DocumentControls module created above.
 
     // Register render callback with main.js
     if (typeof window.SmartPDF.setPageNav === 'function') {
       window.SmartPDF.setPageNav(() => {
         const tab = getActiveTab();
-        if (tab && pdfViewer) {
-          // If pages haven't been rendered yet (newly loaded PDF), render them
-          if (pdfViewer.getPageWrappers().size === 0 && tab.pdfDoc) {
-            onTabLoaded(tab);
-          } else {
-            pdfViewer.scrollToPage(tab.currentPage, true);
-            updateSidebarInfo(tab);
-          }
+        if (!tab || !pdfViewer) return;
+
+        // Tab switched and its document is still being opened (lazy load) —
+        // drop the previous PDF's pages so they are never shown for this tab.
+        if (!tab.pdfDoc) {
+          pdfViewer.clearAllPages();
+          return;
+        }
+
+        if (!pdfViewer.isRenderedFor(tab)) {
+          // Active tab changed: the container still holds the previous PDF
+          onTabLoaded(tab);
+        } else {
+          pdfViewer.scrollToPage(tab.currentPage, true);
+          updateSidebarInfo(tab);
         }
       }, renderThumbnails);
     }

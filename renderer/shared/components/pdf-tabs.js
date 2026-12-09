@@ -26,6 +26,8 @@
      * @param {Function} options.onTabSwitch - Called when active tab changes: (tab) => void
      * @param {Function} options.onTabClose - Called when a tab is closed: (tabId) => void
      * @param {Function} options.onDocumentLoad - Called after pdfjs doc is loaded: (tab) => void
+     * @param {Function} [options.onAddTab] - If provided, a “＋” button is rendered
+     *   after the last tab; called when the user clicks it.
      */
     constructor(options) {
       this.tabBarEl = options.tabBarEl;
@@ -33,6 +35,7 @@
       this.onTabSwitch = options.onTabSwitch || (() => {});
       this.onTabClose = options.onTabClose || (() => {});
       this.onDocumentLoad = options.onDocumentLoad || (() => {});
+      this.onAddTab = options.onAddTab || null;
 
       this.tabs = [];
       this.activeTabId = null;
@@ -313,7 +316,13 @@
     async _loadDocument(tab, callback) {
       if (tab.disposed || !tab.base64) return;
 
-      const pdfBytes = Buffer.from(tab.base64, 'base64');
+      // pdfjs transfers `data.buffer` to its worker and ignores byteOffset, so a
+      // pooled Node Buffer (byteOffset !== 0) would hand the worker the wrong
+      // bytes and fail with "Invalid PDF structure". Always pass owning bytes.
+      const pooled = Buffer.from(tab.base64, 'base64');
+      const pdfBytes = pooled.byteOffset === 0 && pooled.byteLength === pooled.buffer.byteLength
+        ? new Uint8Array(pooled.buffer)
+        : new Uint8Array(pooled);
       try {
         const doc = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
         if (tab.disposed) {
@@ -385,6 +394,25 @@
 
         this.tabScrollEl.appendChild(el);
       });
+
+      // “New PDF” button — sits right after the last tab (browser-style)
+      if (this.onAddTab) {
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'tab-add-btn';
+        addBtn.title = 'Open a PDF or drop one here — it opens in its own tab';
+        addBtn.setAttribute('aria-label', 'Open or drop a PDF in Preview');
+        addBtn.innerHTML =
+          '<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
+          '<path d="M4 1a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4.6v-1.5H4.5v-11H8L11.5 6v1.5H13V5.4L8.6 1H4z"/>' +
+          '<path d="M12.25 9v1.75H14v1.5h-1.75V14h-1.5v-1.75H9v-1.5h1.75V9h1.5z"/>' +
+          '</svg>';
+        addBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onAddTab();
+        });
+        this.tabScrollEl.appendChild(addBtn);
+      }
     }
   }
 

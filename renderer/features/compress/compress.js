@@ -49,6 +49,7 @@
   let pdfTabs = null;           // Shared singleton
   let pdfViewer = null;         // ContinuousPdfViewer instance
   let scale = 1.5;
+  let docControls = null;   // Shared DocumentControls (zoom / fit / page view)
   let compressionProfile = 'balanced';
   let compressedBase64 = null;
   let isCompressing = false;
@@ -121,6 +122,34 @@
     }
   }
 
+  // ------------------------------------------------------------
+  // Status bar controls (zoom, fit, single/two page, scrolling)
+  // Shared behaviour for every viewer feature.
+  // ------------------------------------------------------------
+  function createDocumentControls() {
+    const sb = window.SmartPDF && window.SmartPDF.sharedStatusBar
+      ? window.SmartPDF.sharedStatusBar
+      : null;
+
+    if (!window.SmartPDF || typeof window.SmartPDF.DocumentControls !== 'function') {
+      if (sb) {
+        sb.onPrevPage = () => { if (pdfViewer && pdfViewer.prevPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
+        sb.onNextPage = () => { if (pdfViewer && pdfViewer.nextPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
+      }
+      return;
+    }
+
+    docControls = new window.SmartPDF.DocumentControls({
+      viewer: pdfViewer,
+      statusBar: sb,
+      getTab: getActiveTab,
+      featureMain: document.querySelector('.feature-main'),
+      initialScale: scale,
+      onScaleChange: (newScale) => { scale = newScale; },
+      onPageChange: (tab) => { if (tab) updateTabInfo(tab); },
+    });
+  }
+
   function onTabLoaded(tab) {
     dom.pdfPageContainer.classList.remove('hidden');
     dom.pdfDropArea.classList.add('hidden');
@@ -128,6 +157,7 @@
     updateStats(tab);
     updateCompressButton(tab);
     pdfViewer.renderAllPages(tab);
+    if (docControls) docControls.refreshForTab(tab);
     if (typeof window.SmartPDF.updatePageNavSidebar === 'function') {
       window.SmartPDF.updatePageNavSidebar();
     }
@@ -140,6 +170,7 @@
       dom.pdfPageContainer.classList.add('hidden');
       dom.pdfDropArea.classList.remove('hidden');
       resetStats();
+      if (docControls) docControls.refreshForTab(null);
       return;
     }
     onTabLoaded(tab);
@@ -235,7 +266,12 @@
   // ============================================================
   async function compressRasterized(base64, dpi, jpegQuality) {
     const renderScale = dpi / 72;
-    const pdfBytesLoad = Buffer.from(base64, 'base64');
+    // pdfjs transfers `data.buffer` to its worker and ignores byteOffset, so a
+    // pooled Node Buffer (byteOffset !== 0) must be copied into owning bytes.
+    const pooled = Buffer.from(base64, 'base64');
+    const pdfBytesLoad = pooled.byteOffset === 0 && pooled.byteLength === pooled.buffer.byteLength
+      ? new Uint8Array(pooled.buffer)
+      : new Uint8Array(pooled);
     const pdfJsDoc = await pdfjsLib.getDocument({ data: pdfBytesLoad }).promise;
     const pageCount = pdfJsDoc.numPages;
     const MAX_CANVAS_DIM = 16384;
@@ -346,7 +382,7 @@
     pdfTabs = getPdfTabs();
     if (!pdfTabs) { console.error('[compress] Shared PdfTabs not available — retrying in 100ms'); setTimeout(init, 100); return; }
 
-    initPdfViewer(); bindEvents(); resetStats();
+    initPdfViewer(); createDocumentControls(); bindEvents(); resetStats();
 
     // Override goToPage
     const originalGoToPage = pdfTabs.goToPage.bind(pdfTabs);
@@ -356,26 +392,21 @@
     if (typeof window.SmartPDF.setPageNav === 'function') {
       window.SmartPDF.setPageNav(() => {
         const tab = getActiveTab();
-        if (tab && pdfViewer) {
-          if (pdfViewer.getPageWrappers().size === 0 && tab.pdfDoc) {
-            onTabLoaded(tab);
-          } else {
-            pdfViewer.scrollToPage(tab.currentPage, true);
-            updateStats(tab);
-          }
+        if (!tab || !pdfViewer) return;
+        // Tab switched and its document is still opening (lazy load)
+        if (!tab.pdfDoc) { pdfViewer.clearAllPages(); return; }
+        if (!pdfViewer.isRenderedFor(tab)) {
+          // Active tab changed: container still holds another PDF's pages
+          onTabLoaded(tab);
+        } else {
+          pdfViewer.scrollToPage(tab.currentPage, true);
+          updateStats(tab);
         }
       }, renderThumbnails);
     }
 
     // If a tab is already open from a previous feature, render immediately
     const existingTab = getActiveTab(); if (existingTab && existingTab.pdfDoc) onTabLoaded(existingTab);
-
-    // Wire shared status bar prev/next
-    const sb = window.SmartPDF && window.SmartPDF.sharedStatusBar ? window.SmartPDF.sharedStatusBar : null;
-    if (sb) {
-      sb.onPrevPage = () => { if (pdfViewer && pdfViewer.prevPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
-      sb.onNextPage = () => { if (pdfViewer && pdfViewer.nextPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
-    }
 
     onDpiSliderInput();
     console.log('[compress] Initialized with shared PdfTabs singleton');

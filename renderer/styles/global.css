@@ -520,6 +520,39 @@ button {
   border-radius: 2px;
 }
 
+/* “Open / drop a PDF” button, rendered right after the last tab */
+.tab-add-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 0 4px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: #3c4043;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s, color 0.15s;
+}
+
+.tab-add-btn svg {
+  display: block;
+}
+
+.tab-add-btn:hover {
+  background: #e0e0e0;
+  color: #1a73e8;
+}
+
+.tab-add-btn:active {
+  background: #d0d0d0;
+}
+
 .pdf-tab {
   display: flex;
   align-items: center;
@@ -670,6 +703,9 @@ button {
   overflow-y: auto;
   overflow-x: auto;
   flex: 1;
+  /* Without this the page content sets the flex item's automatic minimum
+     height, which squeezes the toolbar above it (notably in no-scroll mode). */
+  min-height: 0;
   scroll-behavior: smooth;
   padding: 8px 0;
 }
@@ -679,7 +715,14 @@ button {
   box-shadow: 0 2px 10px rgba(0,0,0,0.15);
   background: white;
   margin: 0 auto 16px auto;
-  display: inline-block;
+  /* Shrink-wraps the canvas but stays a BLOCK, so pages are always stacked
+     one per row. As inline-block, a narrow page (low zoom / small window)
+     simply continued the current line and pages ended up side by side. */
+  display: block;
+  width: fit-content;
+  /* In the flex-based paged modes the wrapper must keep the canvas width
+     (shrinking it would clip the page instead of letting the pane scroll). */
+  flex: 0 0 auto;
 }
 
 .pdf-page-wrapper canvas {
@@ -688,8 +731,94 @@ button {
 
 .pdf-page-overlay {
   position: absolute;
-  top: 0; left: 0;
+  /* Stretch to the rendered page box so overlays (e.g. eSign signatures)
+     track the page at any zoom level / page-view mode. */
+  top: 0; left: 0; right: 0; bottom: 0;
   cursor: crosshair;
+}
+
+/* ------------------------------------------------------------
+   View modes (driven by ContinuousPdfViewer.setViewMode /
+   setScrollingEnabled — the status-bar buttons on the right)
+   ------------------------------------------------------------ */
+
+/* Single Page View: exactly one page on screen at a time */
+.pdf-pages-scroll.pdf-view-mode-single {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: none;
+}
+
+/* Two Page View: pages laid out in pairs (1-2 | 3-4 | 5-6 | …).
+   A 2-column grid keeps the pairing in sync with the viewer's spread logic.
+   Plain document order fills the grid, so the very first row is already a
+   pair — the first page must NOT be special-cased, otherwise the document
+   starts with one lone page and only the following rows look like spreads. */
+.pdf-pages-scroll.pdf-view-mode-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  justify-items: center;
+  gap: 16px;
+  max-width: none;
+}
+
+/* Only one page on screen (odd page count, so the last page is alone):
+   span both columns so it stays centred instead of hugging the left edge. */
+.pdf-pages-scroll.pdf-view-mode-two.pdf-single-visible .pdf-page-wrapper.is-spread-visible {
+  grid-column: 1 / -1;
+  max-width: calc(50% - 8px);
+}
+
+.pdf-pages-scroll.pdf-view-mode-two .pdf-page-wrapper {
+  margin: 0;
+  /* Never wider than its grid column, so two pages always fit side by side
+     even at 100 % zoom on Letter/A4 (612 px per page in a ~900 px pane). */
+  max-width: 100%;
+}
+
+.pdf-pages-scroll.pdf-view-mode-two .pdf-page-wrapper canvas {
+  /* Shrink the bitmap to the wrapper; the canvas keeps its aspect ratio */
+  max-width: 100%;
+  height: auto;
+}
+
+/* Scrolling disabled: only the current page / spread is on screen */
+.pdf-pages-scroll.pdf-no-scroll {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 16px;
+  max-width: none;
+  /* Still scrollable *within* the current page: when it is zoomed larger
+     than the pane the rest of it must stay reachable (the wheel scrolls the
+     page first and only turns the page at its edge). */
+  overflow: auto;
+}
+
+/* …but Two Page View + scrolling disabled keeps the spread grid */
+.pdf-pages-scroll.pdf-no-scroll.pdf-view-mode-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  justify-items: center;
+  gap: 16px;
+}
+
+.pdf-pages-scroll.pdf-no-scroll .pdf-page-wrapper,
+.pdf-pages-scroll.pdf-view-mode-single .pdf-page-wrapper {
+  display: none;
+}
+
+.pdf-pages-scroll.pdf-no-scroll .pdf-page-wrapper.is-spread-visible,
+.pdf-pages-scroll.pdf-view-mode-single .pdf-page-wrapper.is-spread-visible {
+  display: block;
+}
+
+.pdf-pages-scroll.pdf-no-scroll .pdf-page-wrapper {
+  margin: 0;
 }
 
 /* ============================================================
@@ -759,6 +888,22 @@ button {
   cursor: not-allowed;
 }
 
+/* Toggled-on view mode (Single / Two page) */
+.status-bar-btn.active:not(:disabled) {
+  color: #1a73e8;
+  background: #e8f0fe;
+}
+
+/* Right-aligned cluster (page-view mode controls) */
+.status-bar-right {
+  margin-left: auto;
+  gap: 4px;
+}
+
+.status-bar-right.hidden {
+  display: none;
+}
+
 .status-bar-page-info {
   font-size: 12px;
   color: #555;
@@ -805,3 +950,52 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ============================================================
+   Licence Badge (toolbar)
+   ============================================================ */
+.license-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #e0e3e8;
+  border-radius: 999px;
+  background: #f7f8fa;
+  color: #555;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.license-badge:hover { background: #eef1f5; }
+
+.license-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9aa0a6;
+}
+
+.license-badge.is-trial {
+  background: #fff4e5;
+  border-color: #fbd9a8;
+  color: #b06000;
+}
+.license-badge.is-trial .license-badge-dot { background: #f29900; }
+
+.license-badge.is-licensed {
+  background: #e6f4ea;
+  border-color: #b7e1c3;
+  color: #137333;
+}
+.license-badge.is-licensed .license-badge-dot { background: #1e8e3e; }
+
+.license-badge.is-expired {
+  background: #fce8e6;
+  border-color: #f4c7c3;
+  color: #c5221f;
+}
+.license-badge.is-expired .license-badge-dot { background: #d93025; }

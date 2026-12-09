@@ -10,10 +10,86 @@ const isWindows = process.platform === 'win32';
 const path = require('path');
 const fs = require('fs');
 
+const { LicenseManager, setLicenseManager } = require('./licensing/license-manager');
+const activationWindow = require('./licensing/activation-window');
+
 let mainWindow;
+let licenseManager = null;
+
+// ------------------------------------------------------------
+// Licensing helpers
+// ------------------------------------------------------------
+function licensingAllowed() {
+  return !!(licenseManager && licenseManager.isAllowed());
+}
+
+function openLicenseWindow() {
+  activationWindow.open({ gate: !licensingAllowed() });
+}
+
+/**
+ * Wrap ipcMain so every feature channel is refused while the app is
+ * not licensed. `license:*` channels must keep working — that is how
+ * a locked copy gets activated.
+ */
+function createGuardedIpcMain(manager) {
+  return {
+    handle(channel, listener) {
+      ipcMain.handle(channel, (event, ...args) => {
+        if (!channel.startsWith('license:') && !manager.isAllowed()) {
+          return {
+            ok: false,
+            error: 'SMARTPDF_ACTIVATION_REQUIRED',
+            message: 'Activate SmartPDF to use this feature.',
+          };
+        }
+        return listener(event, ...args);
+      });
+    },
+    on(channel, listener) {
+      ipcMain.on(channel, listener);
+    },
+    removeHandler(channel) {
+      ipcMain.removeHandler(channel);
+    },
+  };
+}
+
+// Send an app-menu command to the renderer that owns the PDF tabs
+function sendToMainWindow(channel) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel);
+  }
+}
 
 // Build a cross-platform application menu that shows "SmartPDF" instead of "Electron"
 function buildAppMenu() {
+  // Shared "File" menu — opening PDFs in tabs + window/tab lifecycle
+  const fileMenu = {
+    label: 'File',
+    submenu: [
+      {
+        label: 'Open PDF…',
+        accelerator: 'CmdOrCtrl+O',
+        click: () => sendToMainWindow('menu:open-pdf'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Close Tab',
+        accelerator: 'CmdOrCtrl+W',
+        click: () => sendToMainWindow('menu:close-tab'),
+      },
+      {
+        label: 'Close Window',
+        accelerator: 'Shift+CmdOrCtrl+W',
+        role: 'close',
+      },
+      { type: 'separator' },
+      // macOS already exposes Quit in the SmartPDF app menu
+      ...(isMac ? [] : [{ role: 'quit', label: 'Exit' }]),
+    ],
+  };
+
   // Shared "Edit" menu — identical across all platforms
   const editMenu = {
     label: 'Edit',
@@ -51,6 +127,7 @@ function buildAppMenu() {
         label: 'SmartPDF',
         submenu: [
           { label: 'About SmartPDF', role: 'about' },
+          { label: 'Licence Activation…', click: () => openLicenseWindow() },
           { type: 'separator' },
           { role: 'services' },
           { type: 'separator' },
@@ -61,6 +138,7 @@ function buildAppMenu() {
           { role: 'quit' },
         ],
       },
+      fileMenu,
       editMenu,
       viewMenu,
       {
@@ -77,17 +155,17 @@ function buildAppMenu() {
   } else {
     // Windows / Linux menu — File/Edit/View/Help pattern
     const template = [
-      {
-        label: 'File',
-        submenu: [
-          { role: 'quit', label: 'Exit' },
-        ],
-      },
+      fileMenu,
       editMenu,
       viewMenu,
       {
         label: 'Help',
         submenu: [
+          {
+            label: 'Licence Activation…',
+            click: () => openLicenseWindow(),
+          },
+          { type: 'separator' },
           {
             label: 'About SmartPDF',
             accelerator: 'F1',
@@ -135,6 +213,39 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // ----------------------------------------------------------
+  // Licensing: decide trial / licensed BEFORE anything else opens
+  // ----------------------------------------------------------
+  licenseManager = new LicenseManager({
+    dataDir: app.getPath('userData'),
+    appVersion: app.getVersion(),
+  });
+  setLicenseManager(licenseManager);
+
+  const licenseStatus = licenseManager.initialize();
+  console.log(
+    `Licence status: ${licenseStatus.status} ` +
+    `(allowed=${licenseStatus.allowed}, ` +
+    `trial days left=${licenseStatus.trial.daysLeft}, ` +
+    `machine=${licenseStatus.machineId})`
+  );
+  if (licenseStatus.writeFailures.length) {
+    console.warn('Could not write entitlement to:', licenseStatus.writeFailures.join(', '));
+  }
+
+  activationWindow.init({
+    onContinue: () => {
+      activationWindow.close();
+      if (!licenseManager.isAllowed()) return;
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+      else mainWindow.focus();
+    },
+    onGateClosed: () => {
+      // Activation window dismissed without a licence → nothing to show.
+      if (!licenseManager.isAllowed()) app.quit();
+    },
+  });
+
   // Build cross-platform application menu showing "SmartPDF" instead of "Electron"
   buildAppMenu();
 
@@ -152,20 +263,35 @@ app.whenReady().then(() => {
     console.log('Windows detected: AppUserModelId set for taskbar integration');
   }
 
-  // Load all IPC handlers from the ipc-handlers directory
+  // Load all IPC handlers from the ipc-handlers directory.
+  // Feature handlers go through the licence guard; licence handlers
+  // themselves must stay reachable so a locked copy can be activated.
+  const guardedIpc = createGuardedIpcMain(licenseManager);
   const handlersDir = path.join(__dirname, 'ipc-handlers');
   if (fs.existsSync(handlersDir)) {
     const handlerFiles = fs.readdirSync(handlersDir).filter(f => f.endsWith('-handler.js'));
     handlerFiles.forEach(file => {
       const handler = require(path.join(handlersDir, file));
       if (typeof handler.register === 'function') {
-        handler.register(ipcMain);
-        console.log(`Registered IPC handler: ${file}`);
+        const target = file === 'license-handler.js' ? ipcMain : guardedIpc;
+        handler.register(target);
+        console.log(`Registered IPC handler: ${file}${target === guardedIpc ? ' (licence-guarded)' : ''}`);
       }
     });
   }
 
-  createWindow();
+  // Trial running or licence valid → normal app window.
+  // Otherwise → the activation window is the only way forward.
+  if (licenseManager.isAllowed()) {
+    createWindow();
+  } else {
+    activationWindow.open({ gate: true });
+  }
+
+  // Renderer asks to close the window when Cmd/Ctrl+W is pressed with no open tabs
+  ipcMain.on('app:close-window', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+  });
 });
 
 app.on('window-all-closed', () => {
@@ -180,5 +306,8 @@ app.on('before-quit', () => {
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  if (BrowserWindow.getAllWindows().length > 0) return;
+  if (licensingAllowed()) createWindow();
+  else activationWindow.open({ gate: true });
 });
+

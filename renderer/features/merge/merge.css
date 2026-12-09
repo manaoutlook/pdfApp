@@ -4,6 +4,19 @@
    Preview shows below it when a file is selected.
    ============================================================ */
 
+/* ---- PDF page container ----
+   Drop zone stays visible above the preview. Full-width flex column so the
+   shared .pdf-pages-scroll pane can grow and, with scrolling disabled, be
+   constrained to the viewport (status-bar driven). */
+.pdf-page-container {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
 /* ---- Drop zone (always visible) ---- */
 #merge-pdfDropArea {
   display: flex;

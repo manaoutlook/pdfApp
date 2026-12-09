@@ -27,9 +27,14 @@
   position: relative;
   box-shadow: 0 2px 10px rgba(0,0,0,0.2);
   background: white;
-  display: inline-flex;
+  /* Full-width flex column so the page area can grow and, with scrolling
+     disabled, be constrained to the viewport (shared by all viewer features). */
+  display: flex;
   flex-direction: column;
+  width: 100%;
   max-width: 100%;
+  flex: 1;
+  min-height: 0;
 }
 
 .page-info {

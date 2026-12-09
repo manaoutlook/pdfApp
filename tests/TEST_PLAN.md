@@ -143,6 +143,69 @@ Every feature takes many input variants. "It works for one file" is not
 - E-sign: place 1 and many signatures on 1 and many pages; image + drawn;
   save & re-open; verify signature pixels present.
 - Preview: page navigation, zoom, multi-tab, re-render after edit.
+- **The status bar drives every viewer feature** (shared bar, PDFgear-style):
+  **Preview, eSign, Compress, Merge, Split and Convert** all get the same zoom
+  (`+` / `-`, `Ctrl/⌘ = - 0`, `Ctrl/⌘ + wheel`), the same fit modes
+  (**Fit Page / Fit Height / Fit Width / Actual Size**), the same page-view
+  buttons (**Single Page View**, **Two Page View**, **Disable/Enable
+  Scrolling**) and the same page stepping (`‹` `›`, arrow keys, thumbnails,
+  wheel). This is owned by one module,
+  `renderer/shared/components/document-controls.js`, which each feature
+  constructs once with its own `ContinuousPdfViewer`; features must not register
+  `window.SmartPDF.onGlobalZoomChange` / `onGlobalViewModeChange` /
+  `onGlobalScrollToggle` / `onGlobalPageStep` themselves any more.
+  - **To PDF is the deliberate exception**: no document is on screen there, so
+    `navigateTo()` hides the bar and disables every control — the counter reads
+    `Page — / —` instead of the previous feature's stale `Page 3 / 6`.
+  - Zoom, zoom mode and the page-view choice persist **app-wide**
+    (`smartpdf-view-scale`, `smartpdf-zoom-mode`, `smartpdf-view-mode`,
+    `smartpdf-scrolling`; the older Preview-only `smartpdf-preview-*` keys are
+    still read as a fallback), so the next feature opens at the same zoom and in
+    the same view mode.
+  - Fit maths are measured against `.feature-main`; in Two Page View each page
+    only gets **half** of that width (minus the grid gap), so Fit Width still
+    puts a whole spread on screen.
+  - Single shows exactly one page; Two shows the pages in pairs (1-2, 3-4, 5-6 …)
+    and steps a whole pair at a time, so the first row is already a spread and
+    only an odd page count leaves the last page alone; Disable Scrolling keeps
+    only the current page/spread on screen and turns the mouse wheel into page
+    turns. Clicking the active mode button again returns to normal continuous
+    scrolling.
+  - Two Page View lays the pages out in a **2-column grid** so a spread is really
+    side by side even for Letter/A4 pages rendered at 100 % zoom (612 px per page
+    in a ~900 px pane — with auto width every page would get its own row and the
+    mode would look like plain continuous scrolling). **Page 1 must not be
+    special-cased**: `_spreadStart()` pairs (1,2), (3,4), … so the document does
+    not open with one lone page followed by two-up rows. Page navigation
+    (status-bar arrows, thumbnails, wheel paging) must keep the status-bar
+    counter, the label under the viewer and the **Current Page** row in sync in
+    every mode.
+  - Every feature's `.pdf-page-container` must be a full-width flex column
+    (`width: 100%; flex: 1; min-height: 0`) so `.pdf-pages-scroll` can grow and,
+    with Disable Scrolling, be constrained to the pane.
+  - **The page viewer — not `.feature-main` — must own the scrolling.** If the
+    container is allowed to grow to the page height, `.feature-main
+    { overflow: auto }` scrolls instead: `scrollToPage()` moves the wrong
+    element, and Disable Scrolling does nothing visible because the pane keeps
+    scrolling. `tests/run-e2e-tabs.js` asserts for Preview **and** every feature
+    that `.pdf-pages-scroll` really overflows (`scrollHeight > clientHeight`)
+    while `.feature-main` does not.
+  - **Pages are always stacked one per row.** `.pdf-page-wrapper` is
+    `display: block; width: fit-content` (not `inline-block`): a narrow page
+    (low zoom / small window) used to continue the current line, so pages ended
+    up side by side even in continuous mode. In Two Page View the grid caps the
+    page at its column width instead.
+  - **Disable Scrolling still lets a zoomed-in page be reached.** The container
+    keeps `overflow: auto`, and the wheel scrolls the current page first,
+    turning the page only once its edge is reached (`_canScrollFurther()`), so
+    the bottom of an oversized page never becomes unreachable.
+  - **eSign coordinates are page fractions** (`fx/fy/fw/fh`, 0…1), not overlay
+    pixels. The overlay is stretched to the rendered page box
+    (`.pdf-page-overlay { inset: 0 }`) and the saved PDF is drawn at
+    `pdfX = fx · pageWidth`, `pdfY = pageHeight − (fy + fh) · pageHeight`, so a
+    signature is re-rendered and saved in the same place at 100 %, 150 % or in
+    Two Page View. Legacy px signatures (`{x,y,width,height}`) are converted from
+    the live page box on save so they still land correctly.
 
 ---
 
@@ -152,8 +215,54 @@ Every feature takes many input variants. "It works for one file" is not
 npm run test:fixtures   # (optional) regenerate tests/.generated/ probes
 npm run test:headless   # Layer A — fast, prints PASS/FAIL, writes tests/reports/headless-report.md
 npm run test:electron   # Layer B — needs a desktop session; writes tests/reports/electron-report.md
-npm run test:all        # both, chained (fails fast on headless failure)
+npm run test:viewer     # Layer C (unit)  — ContinuousPdfViewer tab switching; writes tests/reports/viewer-report.md
+npm run test:tabs       # Layer C (E2E)   — real renderer, two PDFs, real tab clicks; writes tests/reports/tabs-report.md
+npm run test:all        # both A+B, chained (fails fast on headless failure)
 ```
+
+Layer C runners drive the renderer directly (no Playwright needed):
+
+- `tests/run-viewer.js` · `tests/fixtures/viewer-tabs.html|viewer-tabs-page.js`
+  exercises `ContinuousPdfViewer` with a fake pdfjs document. Guards the
+  **multi-tab regression**: the viewer must re-render when the active tab
+  changes (`isRenderedFor(tab)`), and a render that was superseded by a tab
+  switch must not repopulate the container. It also covers the page-view
+  modes (`setViewMode('single'|'two')`, `setScrollingEnabled(false)`) by
+  loading the real `renderer/styles/global.css` and asserting which page
+  wrappers are actually displayed, that a spread is laid out side by side, and
+  that explicit navigation notifies `onPageChange` (the status bar / page
+  label would otherwise keep showing the page that was current on render).
+  The same fixture now also unit-tests **`DocumentControls`** against the real
+  `StatusBar`: the status-bar buttons must reach the viewer (+ / − / fit /
+  actual / single / two / scrolling), the zoom steps step, Ctrl/Cmd + wheel
+  zooms, Fit Width halves in Two Page View, page stepping is spread-aware, the
+  counter follows, a feature with **no document** hides the bar and disables
+  every control, preferences are restored by the next feature instance (with the
+  legacy `smartpdf-preview-*` keys as a fallback) and `destroy()` unregisters the
+  global handlers.
+- `tests/run-e2e-tabs.js` loads the real `renderer/index.html`, opens two
+  generated **Letter-size** PDFs at once, and clicks the real global tab bar,
+  asserting the page-wrapper count, the file-name label and the active-tab
+  highlight follow the selected tab (including the lazy-reload path when
+  switching back). It also clicks the real status-bar page-view buttons and
+  asserts the visible pages, the active-button state, the spread geometry
+  (same row, different column), the page counters and the persisted
+  preference.
+  A final **“status bar drives every feature”** section then walks
+  eSign → Compress → Merge → Split → Convert on the same 4-page PDF and asserts,
+  per feature, that the bar is visible with every control enabled, that the
+  counter names the open document, that Two Page View + Disable Scrolling shows
+  exactly the 1-2 spread, that `+` really grows the rendered canvas to 125 %
+  (and is persisted), that Fit Page refits and Actual Size returns to 100 %, that
+  next/previous step a whole spread (1-2 → 3-4 → 1-2), and that the next feature
+  opens in the mode the previous one chose.
+  It also covers every way to add/remove a tab — the **“＋” button that sits
+  right after the last tab** in the tab strip (it brings the Preview window
+  forward, where a PDF can be opened or dropped), **File ▸ Open PDF…**
+  (`menu:open-pdf`) and **File ▸ Close Tab** (`menu:close-tab`) — and that
+  re-opening an already-open PDF focuses its existing tab instead of
+  duplicating it (one PDF per tab).
+  The licence gate and the open-file dialog are stubbed, so it runs unattended.
 
 Reports (JSON + Markdown) land in `tests/reports/` and the runner exits
 non-zero on failure, so they can gate CI. On Linux CI headless, run Electron

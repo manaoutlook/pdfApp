@@ -102,24 +102,41 @@ function loadSharedModules() {
         script3.src = 'shared/components/status-bar.js';
         script3.onload = () => {
           console.log('Shared module loaded: StatusBar');
-          // Load thumbnail-renderer.js (shared service)
-          const script4 = document.createElement('script');
-          script4.src = 'shared/services/thumbnail-renderer.js';
-          script4.onload = () => {
-            console.log('Shared module loaded: ThumbnailRenderer');
+
+          const finish = () => {
             sharedLoaded = true;
             initSharedPdfTabs();
             initSharedStatusBar();
             resolve();
           };
-          script4.onerror = () => {
-            console.warn('ThumbnailRenderer failed to load, continuing without it');
-            sharedLoaded = true;
-            initSharedPdfTabs();
-            initSharedStatusBar();
-            resolve();
+
+          const loadThumbnailRenderer = () => {
+            // Load thumbnail-renderer.js (shared service)
+            const script4 = document.createElement('script');
+            script4.src = 'shared/services/thumbnail-renderer.js';
+            script4.onload = () => {
+              console.log('Shared module loaded: ThumbnailRenderer');
+              finish();
+            };
+            script4.onerror = () => {
+              console.warn('ThumbnailRenderer failed to load, continuing without it');
+              finish();
+            };
+            document.body.appendChild(script4);
           };
-          document.body.appendChild(script4);
+
+          // Load document-controls.js (status-bar behaviour shared by every viewer feature)
+          const script3b = document.createElement('script');
+          script3b.src = 'shared/components/document-controls.js';
+          script3b.onload = () => {
+            console.log('Shared module loaded: DocumentControls');
+            loadThumbnailRenderer();
+          };
+          script3b.onerror = () => {
+            console.warn('DocumentControls failed to load, continuing without it');
+            loadThumbnailRenderer();
+          };
+          document.body.appendChild(script3b);
         };
         script3.onerror = () => {
           console.warn('StatusBar failed to load, continuing without it');
@@ -163,6 +180,8 @@ function initSharedPdfTabs() {
     onTabSwitch: onGlobalTabSwitched,
     onTabClose: onGlobalTabClosed,
     onDocumentLoad: onGlobalDocumentLoaded,
+    // “＋” button rendered after the last tab → open/drop a PDF in Preview
+    onAddTab: openNewPdfTabInPreview,
   });
 
   // Expose to all feature modules
@@ -206,6 +225,20 @@ function initSharedStatusBar() {
     }
   };
 
+  // Page-view controls (Single Page / Two Page / Scrolling).
+  // Only features with a ContinuousPdfViewer handle these calls.
+  sharedStatusBar.onViewModeChange = (mode) => {
+    if (typeof window.SmartPDF.onGlobalViewModeChange === 'function') {
+      window.SmartPDF.onGlobalViewModeChange(mode);
+    }
+  };
+
+  sharedStatusBar.onScrollToggle = (enabled) => {
+    if (typeof window.SmartPDF.onGlobalScrollToggle === 'function') {
+      window.SmartPDF.onGlobalScrollToggle(enabled);
+    }
+  };
+
   // Expose to all feature modules
   window.SmartPDF.sharedStatusBar = sharedStatusBar;
   console.log('Shared StatusBar singleton initialized');
@@ -223,6 +256,72 @@ function updateStatusBarFromTab() {
     sharedStatusBar.setFitEnabled(false);
   }
 }
+
+// ============================================================
+// Opening PDFs into tabs (File ▸ Open PDF…, tab-bar “＋”, ⌘/Ctrl+O)
+// Every selected PDF becomes its own tab; each tab holds one PDF.
+// ============================================================
+async function openPdfFilesFromDialog() {
+  let result;
+  try {
+    result = await ipcRenderer.invoke('preview:open-pdf');
+  } catch (err) {
+    console.error('Could not open the PDF dialog:', err);
+    window.SmartPDF.showErrorToast('Could not open the file dialog.');
+    return;
+  }
+
+  // Dialog cancelled
+  if (!result) return;
+
+  // Licence gate response from the guarded IPC handler
+  if (!Array.isArray(result) && result.ok === false) {
+    window.SmartPDF.showErrorToast(result.message || 'Activate SmartPDF to open PDFs.');
+    return;
+  }
+
+  const files = (Array.isArray(result) ? result : [result])
+    .filter(f => f && f.filePath && f.data);
+  if (files.length === 0) return;
+
+  await loadSharedModules();
+  if (!sharedPdfTabs) {
+    window.SmartPDF.showErrorToast('PDF tabs are still loading — please try again.');
+    return;
+  }
+
+  sharedPdfTabs.openFiles(files);
+}
+
+/**
+ * “＋” in the tab strip: bring the Preview window forward so the user can
+ * open a PDF (dialog) or drop one onto the viewer — the file opens in a tab.
+ */
+async function openNewPdfTabInPreview() {
+  // Make sure Preview is mounted first: its render callback must be
+  // registered before the new PDF finishes loading, or the tab renders blank.
+  if (currentFeature !== 'preview') {
+    await navigateTo('preview');
+  }
+  await openPdfFilesFromDialog();
+}
+
+function closeActiveTabOrWindow() {
+  if (sharedPdfTabs && sharedPdfTabs.getActiveTab()) {
+    sharedPdfTabs.closeTab(sharedPdfTabs.getActiveTab().id);
+    return;
+  }
+  // No open tab → Cmd/Ctrl+W closes the window (browser behaviour)
+  ipcRenderer.send('app:close-window');
+}
+
+// Exposed so features (e.g. Preview’s “Add PDF”) reuse the same flow
+window.SmartPDF.openPdfFilesFromDialog = openPdfFilesFromDialog;
+window.SmartPDF.openNewPdfTabInPreview = openNewPdfTabInPreview;
+
+// App-menu commands
+ipcRenderer.on('menu:open-pdf', () => { openPdfFilesFromDialog(); });
+ipcRenderer.on('menu:close-tab', () => { closeActiveTabOrWindow(); });
 
 // ============================================================
 // Global Tab Bar Callbacks
@@ -254,6 +353,11 @@ function onGlobalDocumentLoaded(tab) {
 // ============================================================
 // Navigation
 // ============================================================
+/**
+ * Load a feature into the content area.
+ * @param {string} feature - Key from the feature registry
+ * @returns {Promise<void>} resolves once the feature HTML + JS are mounted
+ */
 function navigateTo(feature) {
   currentFeature = feature;
 
@@ -268,9 +372,32 @@ function navigateTo(feature) {
   pageNavRenderCallback = null;
   pageNavThumbnailCallback = null;
 
+  // Drop the previous feature's controls: its viewer and panes are gone, so no
+  // status-bar action may reach a detached document.
+  if (window.SmartPDF.documentControls) {
+    window.SmartPDF.documentControls.destroy();
+  }
+  window.SmartPDF.onGlobalZoomChange = null;
+  window.SmartPDF.onGlobalViewModeChange = null;
+  window.SmartPDF.onGlobalScrollToggle = null;
+  window.SmartPDF.onGlobalPageStep = null;
+
+  // Neutral status-bar state until the new feature mounts its own controls.
+  // Features without a document (e.g. Create PDF) keep the bar hidden.
+  if (sharedStatusBar) {
+    sharedStatusBar.setPage(1, 0);
+    sharedStatusBar.setZoom(1.0);
+    sharedStatusBar.updateZoomButtons(1.0);
+    sharedStatusBar.setFitEnabled(false);
+    sharedStatusBar.setViewControlsEnabled(false);
+    sharedStatusBar.setViewMode('continuous');
+    sharedStatusBar.setScrollingEnabled(true);
+    sharedStatusBar.hide();
+  }
+
   // Load feature HTML
   const featurePath = features[feature].path;
-  fetch(featurePath)
+  return fetch(featurePath)
     .then(res => res.text())
     .then(html => {
       content.innerHTML = html;
@@ -287,12 +414,15 @@ function navigateTo(feature) {
       }
 
       // Ensure shared modules are loaded before feature JS
-      loadSharedModules().then(() => {
+      return loadSharedModules().then(() => new Promise((resolve) => {
         // Feature JS will pick up window.SmartPDF.sharedPdfTabs
         const script = document.createElement('script');
         script.src = `features/${feature}/${feature}.js`;
+        // Resolve even on error so callers awaiting a tab switch never hang
+        script.onload = () => resolve();
+        script.onerror = () => resolve();
         document.body.appendChild(script);
-      });
+      }));
     })
     .catch(err => {
       content.innerHTML = `
@@ -406,7 +536,9 @@ function updatePageNavSidebar() {
   const tab = pageNavPdfTabs ? pageNavPdfTabs.getActiveTab() : null;
 
   if (tab) {
-    pageNavInfo.textContent = `Page ${tab.currentPage} / ${tab.totalPages}`;
+    pageNavInfo.textContent = tab.totalPages > 0
+      ? `Page ${tab.currentPage} / ${tab.totalPages}`
+      : 'Loading…';
     if (typeof pageNavThumbnailCallback === 'function') {
       pageNavThumbnails.innerHTML = '';
       pageNavThumbnailCallback(pageNavThumbnails);
@@ -431,20 +563,73 @@ pageNavThumbnails.addEventListener('click', (e) => {
   }
 });
 
-// Keyboard navigation
-document.addEventListener('keydown', (e) => {
-  if (!pageNavPdfTabs || !pageNavRenderCallback) return;
+// ============================================================
+// Keyboard shortcuts
+// Zoom (Cmd/Ctrl + = / - / 0) works on every screen: the status bar forwards
+// it to whichever feature currently owns it. Arrow keys page through the
+// document — spread-aware when the feature runs a ContinuousPdfViewer.
+// ============================================================
+function isTypingTarget(target) {
+  if (!target || target.nodeType !== 1) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
 
+document.addEventListener('keydown', (e) => {
+  if (isTypingTarget(e.target)) return;
+
+  if (e.ctrlKey || e.metaKey) {
+    if (e.key === '=' || e.key === '+' || e.key === 'Add') {
+      if (sharedStatusBar) {
+        e.preventDefault();
+        sharedStatusBar.zoomIn();
+      }
+      return;
+    }
+    if (e.key === '-' || e.key === 'Subtract') {
+      if (sharedStatusBar) {
+        e.preventDefault();
+        sharedStatusBar.zoomOut();
+      }
+      return;
+    }
+    if (e.key === '0') {
+      if (sharedStatusBar) {
+        e.preventDefault();
+        sharedStatusBar.actualSize();
+      }
+      return;
+    }
+  }
+});
+
+// Page stepping with the arrow keys
+document.addEventListener('keydown', (e) => {
+  if (isTypingTarget(e.target)) return;
+  if (!pageNavPdfTabs) return;
+
+  const isNext = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+  const isPrev = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+  if (!isNext && !isPrev) return;
+
+  const direction = isNext ? 'next' : 'prev';
+  const stepHandler = window.SmartPDF.onGlobalPageStep;
   let changed = false;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-    changed = pageNavPdfTabs.nextPage();
-  } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-    changed = pageNavPdfTabs.prevPage();
+  let handledByViewer = false;
+
+  if (typeof stepHandler === 'function') {
+    // Spread-aware stepping; the viewer already re-renders + reports the page.
+    changed = stepHandler(direction) === true;
+    handledByViewer = changed;
+  } else if (pageNavRenderCallback) {
+    changed = isNext ? pageNavPdfTabs.nextPage() : pageNavPdfTabs.prevPage();
   }
 
   if (changed) {
     e.preventDefault();
-    pageNavRenderCallback();
+    if (!handledByViewer && typeof pageNavRenderCallback === 'function') {
+      pageNavRenderCallback();
+    }
     updatePageNavSidebar();
     const activeThumb = pageNavThumbnails.querySelector('.page-nav-thumb-item.active');
     if (activeThumb) {
@@ -453,20 +638,29 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Mouse scroll navigation on sidebar
+// Mouse scroll navigation on sidebar (same spread-aware stepping as the arrows)
 pageNavThumbnails.addEventListener('wheel', (e) => {
-  if (!pageNavPdfTabs || !pageNavRenderCallback) return;
+  if (!pageNavPdfTabs) return;
 
+  const direction = e.deltaY > 0 ? 'next' : (e.deltaY < 0 ? 'prev' : null);
+  if (!direction) return;
+
+  const stepHandler = window.SmartPDF.onGlobalPageStep;
   let changed = false;
-  if (e.deltaY > 0) {
-    changed = pageNavPdfTabs.nextPage();
-  } else if (e.deltaY < 0) {
-    changed = pageNavPdfTabs.prevPage();
+  let handledByViewer = false;
+
+  if (typeof stepHandler === 'function') {
+    changed = stepHandler(direction) === true;
+    handledByViewer = changed;
+  } else if (pageNavRenderCallback) {
+    changed = direction === 'next' ? pageNavPdfTabs.nextPage() : pageNavPdfTabs.prevPage();
   }
 
   if (changed) {
     e.preventDefault();
-    pageNavRenderCallback();
+    if (!handledByViewer && typeof pageNavRenderCallback === 'function') {
+      pageNavRenderCallback();
+    }
     updatePageNavSidebar();
     const activeThumb = pageNavThumbnails.querySelector('.page-nav-thumb-item.active');
     if (activeThumb) {
@@ -481,7 +675,59 @@ pageNavThumbnails.addEventListener('wheel', (e) => {
 window.SmartPDF.setPageNav = setPageNav;
 window.SmartPDF.updatePageNavSidebar = updatePageNavSidebar;
 
+// ============================================================
+// Licence badge (trial countdown / licensed-until)
+// ============================================================
+const licenseBadge = document.getElementById('licenseBadge');
+const licenseBadgeText = document.getElementById('licenseBadgeText');
+
+function renderLicenseBadge(status) {
+  if (!status) return;
+  licenseBadge.classList.remove('is-trial', 'is-licensed', 'is-expired');
+
+  if (status.status === 'licensed' && status.license) {
+    const lic = status.license;
+    licenseBadge.classList.add('is-licensed');
+    licenseBadgeText.textContent = lic.perpetual
+      ? 'Licensed'
+      : (lic.daysLeft !== null && lic.daysLeft !== undefined
+          ? `Licensed · ${lic.daysLeft}d left`
+          : 'Licensed');
+    licenseBadge.title = lic.perpetual
+      ? 'Perpetual licence' + (lic.customer ? ' — ' + lic.customer : '')
+      : `Licensed until ${lic.expiresAt}` + (lic.customer ? ' — ' + lic.customer : '');
+  } else if (status.status === 'trial') {
+    const days = status.trial.daysLeft;
+    licenseBadge.classList.add('is-trial');
+    licenseBadgeText.textContent = `Trial · ${days} day${days === 1 ? '' : 's'} left`;
+    licenseBadge.title = `Trial ends ${status.trial.expiresAt} — click to activate`;
+  } else {
+    licenseBadge.classList.add('is-expired');
+    licenseBadgeText.textContent = 'Activation required';
+    licenseBadge.title = 'Click to enter your licence key';
+  }
+}
+
+async function refreshLicenseBadge() {
+  try {
+    const status = await ipcRenderer.invoke('license:get-status');
+    renderLicenseBadge(status);
+  } catch (err) {
+    console.warn('Could not load licence status:', err.message);
+  }
+}
+
+licenseBadge.addEventListener('click', () => {
+  ipcRenderer.invoke('license:open-dialog').catch(err => {
+    console.warn('Could not open licence window:', err.message);
+  });
+});
+
+ipcRenderer.on('license:status-changed', (event, status) => renderLicenseBadge(status));
+
 // Initialize with Preview feature
 document.addEventListener('DOMContentLoaded', () => {
+  refreshLicenseBadge();
   navigateTo('preview');
+
 });

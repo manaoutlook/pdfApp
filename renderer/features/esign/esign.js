@@ -17,6 +17,8 @@
   let pdfTabs = null;       // Shared singleton
   let pdfViewer = null;     // ContinuousPdfViewer instance
   let scale = 1.5;
+  let statusBar = null;     // Shared status bar singleton
+  let docControls = null;   // Shared DocumentControls (zoom / fit / page view)
   let savedSignatures = [];
   let sigIdCounter = 0;
   let placedSigIdCounter = 0;
@@ -92,6 +94,42 @@
     return document.createElement('div');
   }
 
+  // ------------------------------------------------------------
+  // Status bar controls (zoom, fit, single/two page, scrolling)
+  // Shared behaviour for every viewer feature.
+  // ------------------------------------------------------------
+  function createDocumentControls() {
+    statusBar = window.SmartPDF && window.SmartPDF.sharedStatusBar
+      ? window.SmartPDF.sharedStatusBar
+      : null;
+
+    if (!window.SmartPDF || typeof window.SmartPDF.DocumentControls !== 'function') {
+      if (statusBar) {
+        statusBar.onPrevPage = () => { if (pdfViewer && pdfViewer.prevPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
+        statusBar.onNextPage = () => { if (pdfViewer && pdfViewer.nextPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
+      }
+      return;
+    }
+
+    docControls = new window.SmartPDF.DocumentControls({
+      viewer: pdfViewer,
+      statusBar: statusBar,
+      getTab: getActiveTab,
+      featureMain: document.querySelector('.feature-main'),
+      initialScale: scale,
+      onScaleChange: (newScale) => { scale = newScale; },
+      onPageChange: (tab) => { if (tab) updateTabInfo(tab); },
+      // View-mode / scrolling changes resize the page box without a re-render
+      onLayoutChange: () => {
+        relayoutSignatures();
+        requestAnimationFrame(relayoutSignatures);
+      },
+    });
+
+    // Signatures are stored in page fractions, so a zoom re-render restores
+    // them at the new size automatically (see restoreSignaturesForPage).
+  }
+
   function onPageChanged(pageNum, tab) {
     updateTabInfo(tab);
     if (typeof window.SmartPDF.updatePageNavSidebar === 'function') {
@@ -100,13 +138,59 @@
   }
 
   function onPageRenderedCallback(pageNum, wrapper, canvas) {
-    const overlay = wrapper.querySelector('.pdf-page-overlay');
-    if (overlay) {
-      overlay.style.width = canvas.width + 'px';
-      overlay.style.height = canvas.height + 'px';
-    }
+    // The overlay is sized by CSS (inset: 0) so it always matches the rendered
+    // page box, whatever the zoom level or page-view mode.
     const tab = getActiveTab();
     if (tab) restoreSignaturesForPage(tab, pageNum);
+  }
+
+  // ------------------------------------------------------------
+  // Signature geometry
+  // Placed signatures are stored as fractions of the rendered page
+  // (fx/fy/fw/fh, 0…1) so they keep their exact position when the
+  // page is zoomed, fitted or shown in the Two Page grid.
+  // ------------------------------------------------------------
+  function getOverlaySize(overlay, fallbackCanvas) {
+    let width = overlay.clientWidth || overlay.offsetWidth || 0;
+    let height = overlay.clientHeight || overlay.offsetHeight || 0;
+    if ((!width || !height) && fallbackCanvas) {
+      width = width || fallbackCanvas.width || 600;
+      height = height || fallbackCanvas.height || 800;
+    }
+    return { width: width || 1, height: height || 1 };
+  }
+
+  /** Overlay pixel box for a stored signature (handles legacy px data). */
+  function getSignatureBox(sig, overlay) {
+    const size = getOverlaySize(overlay);
+    if (typeof sig.fx === 'number' && typeof sig.fy === 'number' &&
+        typeof sig.fw === 'number' && typeof sig.fh === 'number') {
+      return {
+        left: sig.fx * size.width,
+        top: sig.fy * size.height,
+        width: sig.fw * size.width,
+        height: sig.fh * size.height,
+      };
+    }
+    // Legacy absolute pixels
+    return { left: sig.x || 0, top: sig.y || 0, width: sig.width || 0, height: sig.height || 0 };
+  }
+
+  /** Normalise a signature to page fractions, even for legacy px data. */
+  function resolveSignatureFractions(sig) {
+    if (typeof sig.fx === 'number' && typeof sig.fy === 'number' &&
+        typeof sig.fw === 'number' && typeof sig.fh === 'number') {
+      return { fx: sig.fx, fy: sig.fy, fw: sig.fw, fh: sig.fh };
+    }
+    const pw = pdfViewer ? pdfViewer.getPageWrapper(sig.page) : null;
+    const canvas = pw ? pw.canvas : null;
+    if (!canvas || !canvas.width || !canvas.height) return null;
+    return {
+      fx: (sig.x || 0) / canvas.width,
+      fy: (sig.y || 0) / canvas.height,
+      fw: (sig.width || 0) / canvas.width,
+      fh: (sig.height || 0) / canvas.height,
+    };
   }
 
   function restoreSignaturesForPage(tab, pageNum) {
@@ -121,12 +205,36 @@
     }
   }
 
+  /**
+   * Re-apply the stored page fractions to the already-placed signature
+   * elements. Needed for layout-only changes (Single / Two Page View,
+   * Disable Scrolling, window resize) that resize the page box without
+   * re-rendering the canvas.
+   */
+  function relayoutSignatures() {
+    const tab = getActiveTab(); if (!tab || !pdfViewer) return;
+    const signatures = getTabSignatures(tab);
+    for (const [pageNum, pw] of pdfViewer.getPageWrappers()) {
+      const overlay = pw.wrapper.querySelector('.pdf-page-overlay'); if (!overlay) continue;
+      overlay.querySelectorAll('.placed-signature').forEach((el) => {
+        const sig = signatures.find(s => s.id === parseInt(el.dataset.sigId));
+        if (!sig) return;
+        const box = getSignatureBox(sig, overlay);
+        el.style.left = box.left + 'px';
+        el.style.top = box.top + 'px';
+        el.style.width = box.width + 'px';
+        el.style.height = box.height + 'px';
+      });
+    }
+  }
+
   // Called when a tab is loaded (from any source)
   function onTabLoaded(tab) {
     dom.pdfPageContainer.classList.remove('hidden');
     dom.pdfDropArea.classList.add('hidden');
     updateTabInfo(tab);
     pdfViewer.renderAllPages(tab);
+    if (docControls) docControls.refreshForTab(tab);
     if (typeof window.SmartPDF.updatePageNavSidebar === 'function') {
       window.SmartPDF.updatePageNavSidebar();
     }
@@ -139,6 +247,7 @@
     if (!tab) {
       dom.pdfPageContainer.classList.add('hidden');
       dom.pdfDropArea.classList.remove('hidden');
+      if (docControls) docControls.refreshForTab(null);
       return;
     }
     onTabLoaded(tab);
@@ -322,11 +431,21 @@
     if (!overlay || !canvas) { alert('Page overlay not available.'); return; }
     const img = new Image();
     img.onload = () => {
-      const overlayWidth = overlay.clientWidth || canvas.width || 600;
-      const overlayHeight = overlay.clientHeight || canvas.height || 800;
-      const sigWidth = Math.min(img.width * 0.5, overlayWidth * 0.4);
+      const size = getOverlaySize(overlay, canvas);
+      const sigWidth = Math.min(img.width * 0.5, size.width * 0.4);
       const sigHeight = (sigWidth / img.width) * img.height;
-      const sig = { id: placedSigIdCounter++, page: pageNum, x: (overlayWidth - sigWidth) / 2, y: (overlayHeight - sigHeight) / 2, width: sigWidth, height: sigHeight, dataUrl, originalWidth: img.width, originalHeight: img.height };
+      // Stored as fractions of the page (zoom-independent)
+      const sig = {
+        id: placedSigIdCounter++,
+        page: pageNum,
+        fx: ((size.width - sigWidth) / 2) / size.width,
+        fy: ((size.height - sigHeight) / 2) / size.height,
+        fw: sigWidth / size.width,
+        fh: sigHeight / size.height,
+        dataUrl,
+        originalWidth: img.width,
+        originalHeight: img.height,
+      };
       const signatures = getTabSignatures(tab); signatures.push(sig); pdfTabs.setTabDirty(tab.id, true);
       renderPlaceSignatureOnOverlay(sig, overlay);
     };
@@ -334,8 +453,9 @@
   }
 
   function renderPlaceSignatureOnOverlay(sig, overlay) {
+    const box = getSignatureBox(sig, overlay);
     const el = document.createElement('div'); el.className = 'placed-signature'; el.dataset.sigId = sig.id; el.dataset.page = sig.page;
-    el.style.left = sig.x + 'px'; el.style.top = sig.y + 'px'; el.style.width = sig.width + 'px'; el.style.height = sig.height + 'px';
+    el.style.left = box.left + 'px'; el.style.top = box.top + 'px'; el.style.width = box.width + 'px'; el.style.height = box.height + 'px';
     const img = document.createElement('img'); img.src = sig.dataUrl; img.draggable = false; el.appendChild(img);
     const removeBtn = document.createElement('button'); removeBtn.className = 'remove-btn'; removeBtn.textContent = '×';
     removeBtn.addEventListener('click', (e) => { e.stopPropagation(); const tab = getActiveTab(); if (tab) { tab.data.signatures = getTabSignatures(tab).filter((s) => s.id !== sig.id); pdfTabs.setTabDirty(tab.id, tab.data.signatures.length > 0); } el.remove(); updateSigPositions(); });
@@ -350,9 +470,17 @@
     const tab = getActiveTab(); if (!tab || !pdfViewer) return;
     for (const [pageNum, pw] of pdfViewer.getPageWrappers()) {
       const overlay = pw.wrapper.querySelector('.pdf-page-overlay'); if (!overlay) continue;
+      const size = getOverlaySize(overlay, pw.canvas);
       overlay.querySelectorAll('.placed-signature').forEach((el) => {
         const sigId = parseInt(el.dataset.sigId); const sig = getTabSignatures(tab).find((s) => s.id === sigId);
-        if (sig) { sig.x = parseFloat(el.style.left); sig.y = parseFloat(el.style.top); sig.width = parseFloat(el.style.width); sig.height = parseFloat(el.style.height); }
+        if (!sig) return;
+        // Re-derive the page fractions from the live pixel box
+        sig.fx = parseFloat(el.style.left) / size.width;
+        sig.fy = parseFloat(el.style.top) / size.height;
+        sig.fw = parseFloat(el.style.width) / size.width;
+        sig.fh = parseFloat(el.style.height) / size.height;
+        // Drop any legacy absolute values so they can never win again
+        delete sig.x; delete sig.y; delete sig.width; delete sig.height;
       });
     }
   }
@@ -379,10 +507,13 @@
       for (let i = 0; i < signatures.length; i++) {
         const sig = signatures[i]; if (!sig.dataUrl || typeof sig.dataUrl !== 'string') continue;
         const page = pdfDocLib.getPage(sig.page - 1); const { width: pageWidth, height: pageHeight } = page.getSize();
-        const pw = pdfViewer ? pdfViewer.getPageWrapper(sig.page) : null; if (!pw) continue;
-        const canvasWidth = pw.canvas.width, canvasHeight = pw.canvas.height; if (!canvasWidth || !canvasHeight) continue;
-        const xRatio = pageWidth / canvasWidth, yRatio = pageHeight / canvasHeight;
-        const pdfX = sig.x * xRatio, pdfY = pageHeight - (sig.y * yRatio) - (sig.height * yRatio), pdfW = sig.width * xRatio, pdfH = sig.height * yRatio;
+        const fractions = resolveSignatureFractions(sig); if (!fractions) continue;
+        // Page-space placement from the stored fractions (identical output to
+        // the old pixel maths at the scale the signature was placed at).
+        const pdfX = fractions.fx * pageWidth;
+        const pdfW = fractions.fw * pageWidth;
+        const pdfH = fractions.fh * pageHeight;
+        const pdfY = pageHeight - (fractions.fy * pageHeight) - pdfH;
         const commaIndex = sig.dataUrl.indexOf(','); if (commaIndex === -1) continue;
         const imageBase64 = sig.dataUrl.substring(commaIndex + 1), imageBytes = base64ToBytes(imageBase64);
         let image; try { if (sig.dataUrl.startsWith('data:image/png')) image = await pdfDocLib.embedPng(imageBytes); else if (sig.dataUrl.startsWith('data:image/jpeg') || sig.dataUrl.startsWith('data:image/jpg')) image = await pdfDocLib.embedJpg(imageBytes); else image = await pdfDocLib.embedPng(imageBytes); } catch (embedErr) { try { image = await pdfDocLib.embedJpg(imageBytes); } catch (embedErr2) { continue; } }
@@ -423,7 +554,11 @@
     pdfView.addEventListener('drop', (e) => { e.preventDefault(); const files = e.dataTransfer.files; if (files.length > 0 && pdfTabs) { for (const file of files) { if (file.name.endsWith('.pdf')) { if (pdfTabs.getTabCount() >= window.SmartPDF.MAX_TABS) { alert(`Maximum of ${window.SmartPDF.MAX_TABS} PDFs.`); break; } pdfTabs.openFileFromDrop(file); } } } });
     dom.pdfDropArea.addEventListener('click', openPdfDialog); dom.openPdfBtn.addEventListener('click', openPdfDialog);
     dom.savePdfBtn.addEventListener('click', saveSignedPdf);
-    window.addEventListener('resize', resizeSigCanvas);
+    window.addEventListener('resize', () => {
+      resizeSigCanvas();
+      if (docControls) docControls.handleResize();
+      relayoutSignatures();
+    });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { dragTarget = null; resizeTarget = null; } });
 
     // Feature sidebar toggle
@@ -446,7 +581,7 @@
     pdfTabs = getPdfTabs();
     if (!pdfTabs) { console.error('[esign] Shared PdfTabs not available — retrying in 100ms'); setTimeout(init, 100); return; }
 
-    initSigCanvas(); initPdfViewer(); setupGlobalEvents(); bindEvents(); resizeSigCanvas();
+    initSigCanvas(); initPdfViewer(); createDocumentControls(); setupGlobalEvents(); bindEvents(); resizeSigCanvas();
 
     // Override sharedPdfTabs.goToPage to delegate to pdfViewer
     const originalGoToPage = pdfTabs.goToPage.bind(pdfTabs);
@@ -456,25 +591,20 @@
     if (typeof window.SmartPDF.setPageNav === 'function') {
       window.SmartPDF.setPageNav(() => {
         const tab = getActiveTab();
-        if (tab && pdfViewer) {
-          if (pdfViewer.getPageWrappers().size === 0 && tab.pdfDoc) {
-            onTabLoaded(tab);
-          } else {
-            pdfViewer.scrollToPage(tab.currentPage, true);
-          }
+        if (!tab || !pdfViewer) return;
+        // Tab switched and its document is still opening (lazy load)
+        if (!tab.pdfDoc) { pdfViewer.clearAllPages(); return; }
+        if (!pdfViewer.isRenderedFor(tab)) {
+          // Active tab changed: container still holds another PDF's pages
+          onTabLoaded(tab);
+        } else {
+          pdfViewer.scrollToPage(tab.currentPage, true);
         }
       }, renderThumbnails);
     }
 
     // If a tab is already open from a previous feature, render immediately
     const existingTab = getActiveTab(); if (existingTab && existingTab.pdfDoc) onTabLoaded(existingTab);
-
-    // Get shared StatusBar
-    const sb = window.SmartPDF && window.SmartPDF.sharedStatusBar ? window.SmartPDF.sharedStatusBar : null;
-    if (sb) {
-      sb.onPrevPage = () => { if (pdfViewer && pdfViewer.prevPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
-      sb.onNextPage = () => { if (pdfViewer && pdfViewer.nextPage()) { const t = getActiveTab(); if (t) updateTabInfo(t); } };
-    }
 
     console.log('[esign] Initialized with shared PdfTabs singleton');
   }

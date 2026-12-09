@@ -27,6 +27,12 @@
   flex-direction: column;
   max-width: 100%;
   width: 100%;
+  /* Fill the pane and let .pdf-pages-scroll own the scrolling. Without
+     flex/min-height the container grows to the page height, .feature-main
+     scrolls instead of the viewer — which also makes “Disable Scrolling”
+     a no-op (the pane keeps scrolling). */
+  flex: 1;
+  min-height: 0;
 }
 
 .page-info {

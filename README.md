@@ -183,8 +183,9 @@ instance is cleaned up.
 
 ```
 pdfApp/
-├── assets/                     # App icons (icns, ico, png, svg)
-├── build/                      # Build resources
+├── assets/                     # App icons — logo-smartpdf.svg is the vector source;
+│                               #   logo.png/.ico/.icns are generated from it
+├── build/                      # Build resources (installer.nsh = install anchor)
 ├── entitlements.mac.plist      # macOS hardened runtime entitlements
 ├── main/                       # Electron main process
 │   ├── main.js                 # Main entry point, window & menu setup
@@ -192,14 +193,26 @@ pdfApp/
 │   │   ├── compress-handler.js
 │   │   ├── convert-handler.js
 │   │   ├── esign-handler.js
+│   │   ├── license-handler.js  # license:get-status/activate/deactivate
 │   │   ├── merge-handler.js
 │   │   ├── preview-handler.js
 │   │   └── split-handler.js
+│   ├── licensing/              # Trial + Ed25519 licence keys (see Licensing)
+│   │   ├── envelope.js
+│   │   ├── machine-id.js
+│   │   ├── trial.js
+│   │   ├── license-token.js
+│   │   ├── store.js
+│   │   ├── license-manager.js
+│   │   ├── activation-window.js
+│   │   └── public-key.pem      # Embedded public key (private key is never shipped)
 │   └── utils/
 │       └── file-dialogs.js     # File dialog helpers
 ├── renderer/                   # Renderer process (frontend)
 │   ├── index.html              # Shell HTML
-│   ├── main.js                 # Shell JS (navigation, tabs, status bar)
+│   ├── main.js                 # Shell JS (navigation, tabs, status bar, trial badge)
+│   ├── license.html            # Activation window
+│   ├── license.js              # Activation window logic
 │   ├── features/               # Feature views
 │   │   ├── compress/
 │   │   ├── convert/
@@ -216,11 +229,14 @@ pdfApp/
 ├── scripts/
 │   ├── build-all.sh            # Cross-platform build helper
 │   ├── fix-macos-branding.js   # macOS setup (safe, no binary mods)
+│   ├── generate-license-keypair.js  # Vendor: create Ed25519 keypair (once)
+│   ├── issue-license.js        # Vendor: issue/verify licence keys
+│   ├── keys/                   # Vendor private key (GITIGNORED, never ship)
 │   ├── postbuild-linux.sh      # Linux post-build verification
 │   ├── postbuild-macos.sh      # macOS quarantine removal
 │   ├── postbuild-windows.ps1   # Windows post-build verification
 │   ├── postinstall.js          # Cross-platform post-install setup
-│   └── render-logo.py
+│   └── render-logo.py          # SVG → logo.png/.ico/.icns (python3 render-logo.py --all)
 ├── package.json
 ├── LICENSE
 └── README.md
@@ -253,6 +269,149 @@ export CSC_KEY_PASSWORD="certificate-password"
 
 # Build signed installer
 npm run dist:win
+```
+
+---
+
+## 🔐 Licensing (30-day trial & offline activation)
+
+SmartPDF runs a **30-day trial** and can be unlocked with an **offline, Ed25519-signed licence key** — no server, no network call, no phone-home.
+
+### What the customer sees
+
+| Status | Meaning | App runs? |
+|--------|---------|-----------|
+| `trial` | Inside the 30-day trial | ✅ yes (badge shows days left) |
+| `licensed` | Valid licence key stored | ✅ yes |
+| `trial-expired` | Trial over, no licence | ❌ activation window only |
+| `tampered` | Trial record on disk was edited/replaced | ❌ activation window only |
+| `clock-tampered` | System clock moved backwards (> 1 h) | ❌ activation window only |
+
+The trial badge in the toolbar (and **Help → Licence Activation…** / **SmartPDF → Licence Activation…** on macOS) opens the activation window, which shows the days left, the licence details and the machine id.
+
+### Why the trial survives uninstall / reinstall
+
+* The trial record is a signed envelope (`SMARTPDF-ENTITLEMENT-1.<payload>.<hmac>`) written to **several independent locations**, and the app always takes the **earliest `firstRun`** it can find:
+
+  | Platform | Locations |
+  |----------|-----------|
+  | Windows | `%APPDATA%\SmartPDF`, `%PROGRAMDATA%\SmartPDF`, `HKCU\Software\SmartPDF`, userData |
+  | macOS | `~/Library/Application Support/SmartPDF`, `~/Library/Preferences/SmartPDF`, `/Users/Shared/SmartPDF`, userData |
+  | Linux | `~/.config/SmartPDF`, `~/.local/share/SmartPDF`, `~/.smartpdf`, userData |
+
+* The Windows installer writes `%APPDATA%\SmartPDF\install.anchor` **once, never overwriting it** (`build/installer.nsh`, `deleteAppDataOnUninstall: false`). Its file-creation time is used as the installation date even if every record file is deleted.
+* A `maxSeen` monotonic timestamp (1 h tolerance) means moving the clock back is detected and does not restore trial days — or extend a licence.
+* Deleting/editing a record is detected because each copy is HMAC-sealed → status `tampered` instead of a fresh 30 days.
+
+> **Tamper-evident, not tamper-proof.** The HMAC secret ships inside the app, so it is a *tripwire* against the "edit the file / delete the folder" class of reset. The unforgeable authority is the Ed25519 licence token: only the vendor's private key (never shipped) can mint one.
+
+### Issuing a licence key (vendor only)
+
+The keypair is generated **once per product line**:
+
+```bash
+npm run license:keypair          # → main/licensing/public-key.pem (ship this)
+                                 # → scripts/keys/license-private.pem (NEVER ship / commit)
+```
+
+> ⚠️ Back up `scripts/keys/license-private.pem` somewhere safe (password manager / offline vault). If it is lost you can never issue another key for existing builds; if it leaks, anyone can mint licences. `scripts/keys/` is gitignored, and packaging verification fails if a private key appears under `main/`.
+
+### License Studio — the vendor's key-issuing UI (local only)
+
+A small desktop interface for issuing and verifying keys lives at
+`tools/license-studio/`, entirely separate from the SmartPDF app:
+
+```bash
+npm run license:studio                 # opens the GUI (Issue / Verify / History tabs)
+npm run license:studio:start           # …or start it in the background
+npm run license:studio:stop            # …and shut it down again
+npm run license:studio:test            # headless tests for its signing core
+```
+
+> 🔒 `tools/license-studio/` is **never shipped and never committed**: it is
+> gitignored, excluded from `electron-builder` via `"!tools/**"`, refuses to
+> boot from a packaged app, and `npm run test:packaging` fails if the studio or
+> a private key shows up inside a built app. Keep it on the vendor machine.
+
+The **Issue key** tab signs with `scripts/keys/license-private.pem`, then
+re-verifies the result against the embedded public key before displaying it, so
+a key that cannot activate is never shown. The **Verify key** tab reports
+signature validity, expiry, edition and whether a key would activate on a given
+machine id — handy for support tickets. The **History** tab is a local SQLite
+ledger of everything issued on this machine (searchable, filterable by
+active/expired, CSV export), stored outside the repo in
+`~/Library/Application Support/SmartPDF License Studio/licence-ledger.db`;
+it uses Node's built-in `node:sqlite`, so no dependency is added. Licences
+remain verifiable offline from the key itself — the ledger is a convenience for
+re-sending keys, not a licence server. See `tools/license-studio/README.md`.
+
+Then issue keys with the CLI:
+
+```bash
+# 1 year, bound to the machine id shown in the customer's activation window
+node scripts/issue-license.js --customer "ACME Ltd" --email ops@acme.com \
+     --days 365 --machine SPDF-1A2B-3C4D-5E6F-7A8B
+
+# until a fixed date, usable on any computer
+node scripts/issue-license.js --customer "ACME Ltd" --expires 2027-03-31 --machine any
+
+# perpetual, Pro edition
+node scripts/issue-license.js --customer "ACME Ltd" --perpetual --edition Pro
+
+# also save the key to a file
+node scripts/issue-license.js --customer "ACME Ltd" --days 365 --out keys/acme.txt
+```
+
+The human-readable summary goes to **stderr**, the key itself to **stdout** (one line — perfect for piping into an e-mail or CRM).
+
+Supported flags: `--customer`, `--email`, `--edition`, `--days`, `--expires YYYY-MM-DD`, `--perpetual`, `--machine <id|any>`, `--license-id <ref>`, `--out <file>`.
+
+### Verifying / inspecting a key
+
+```bash
+node scripts/issue-license.js --verify "SPDF1...."
+node scripts/issue-license.js --verify "SPDF1...." --machine SPDF-1A2B-3C4D-5E6F-7A8B   # would it activate there?
+```
+
+`--verify` checks the signature, expiry and (optionally) machine binding, and never needs the private key. It exits non-zero on an invalid key.
+
+### Key format
+
+```
+SPDF1.<base64url(license JSON)>.<base64url(Ed25519 signature)>
+```
+
+```json
+{ "v": 1, "lid": "SPDF-1A2B3C4D", "cus": "ACME Ltd", "eml": "ops@acme.com",
+  "ed": "Pro", "iat": 1765000000000, "exp": 1796534400000, "mid": "SPDF-1A2B-3C4D-5E6F-7A8B" }
+```
+
+`exp: null` = perpetual. `mid: "*"` = any machine. Activation re-verifies the key on every launch, so an expired key falls back to the trial (and then to `trial-expired`).
+
+### Licensing source map
+
+| Path | Role |
+|------|------|
+| `main/licensing/envelope.js` | HMAC-sealed local record (tamper evidence) |
+| `main/licensing/trial.js` | Pure trial date maths + clock-rollback detection |
+| `main/licensing/machine-id.js` | Salted `SPDF-XXXX-…` hardware fingerprint |
+| `main/licensing/license-token.js` | Ed25519 token issue/verify |
+| `main/licensing/store.js` | Redundant per-OS storage + install anchors |
+| `main/licensing/license-manager.js` | `LicenseManager`: status, activate, deactivate |
+| `main/licensing/activation-window.js` | Activation / gate window |
+| `main/ipc-handlers/license-handler.js` | `license:*` IPC channels |
+| `main/licensing/public-key.pem` | Public key embedded in the app |
+| `scripts/generate-license-keypair.js`, `scripts/issue-license.js` | Vendor tooling |
+| `build/installer.nsh` | NSIS hook writing the install anchor |
+
+While the app is not licensed, `main/main.js` refuses every IPC channel except `license:*`, and the main window is never created — only the activation window is shown.
+
+### Tests
+
+```bash
+npm run test:licensing     # 28 unit tests: envelope, trial, rollback, reinstall, tokens, IPC
+npm run test:all           # headless conversion suite (includes the licensing tests)
+npm run test:packaging     # also verifies the licence assets/key ship with the app
 ```
 
 ---
