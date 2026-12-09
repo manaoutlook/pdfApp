@@ -62,7 +62,12 @@ if ! npx electron-builder --version &>/dev/null; then
   echo "⚠ electron-builder not found. Running npm install..."
   npm install
 fi
+echo ""
 echo "✓ electron-builder: $(npx electron-builder --version 2>/dev/null || echo 'installed')"
+
+# Keep dist/ out of Spotlight so the unpacked build bundles don't show up as
+# extra "SmartPDF" entries next to the installed app in Finder search/Launchpad.
+node "$SCRIPT_DIR/mark-build-output-unindexed.js"
 
 # Check icon assets
 for icon in assets/logo.icns assets/logo.ico assets/logo.png; do
@@ -87,6 +92,8 @@ build_mac() {
   if [[ -f "$SCRIPT_DIR/postbuild-macos.sh" ]]; then
     bash "$SCRIPT_DIR/postbuild-macos.sh"
   fi
+  # Move the unpacked .app bundles out of Spotlight's way (see park-unpacked.js)
+  node "$SCRIPT_DIR/park-unpacked.js" mac-arm64 mac
   echo "✓ macOS build complete"
   echo ""
 }
@@ -98,6 +105,7 @@ build_win() {
   echo ""
   npx electron-builder --win
   echo ""
+  node "$SCRIPT_DIR/park-unpacked.js" win-unpacked
   echo "✓ Windows build complete"
   echo "  Installer location: dist/"
   echo ""
@@ -113,6 +121,7 @@ build_linux() {
   if [[ -f "$SCRIPT_DIR/postbuild-linux.sh" ]]; then
     bash "$SCRIPT_DIR/postbuild-linux.sh"
   fi
+  node "$SCRIPT_DIR/park-unpacked.js" linux-unpacked
   echo "✓ Linux build complete"
   echo ""
 }

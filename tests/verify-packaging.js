@@ -79,22 +79,204 @@ function record(target, pass, detail) {
   console.log(`[${pass ? 'PASS' : 'FAIL'}] ${target} — ${detail}`);
 }
 
+// Licensing must ship with every build: the embedded public key is what
+// makes an offline licence key verifiable, and the activation window is the
+// only way to activate a locked copy. Checked even when dist/ is absent.
+function verifyLicensingAssets() {
+  const root = path.join(__dirname, '..');
+
+  const required = [
+    'main/licensing/public-key.pem',
+    'main/licensing/envelope.js',
+    'main/licensing/machine-id.js',
+    'main/licensing/trial.js',
+    'main/licensing/license-token.js',
+    'main/licensing/store.js',
+    'main/licensing/license-manager.js',
+    'main/licensing/activation-window.js',
+    'main/ipc-handlers/license-handler.js',
+    'renderer/license.html',
+    'renderer/license.js',
+    'renderer/styles/license.css',
+    'build/installer.nsh',
+    'scripts/issue-license.js',
+    'tests/licensing.test.js',
+  ];
+  const missing = required.filter((rel) => !fs.existsSync(path.join(root, rel)));
+  record('licensing-assets', missing.length === 0,
+    missing.length ? 'missing: ' + missing.join(', ') : `${required.length} files present`);
+
+  // The app can only verify keys if the public key is a real PEM.
+  let keyOk = false;
+  let keyDetail = 'unreadable';
+  try {
+    const pem = fs.readFileSync(path.join(root, 'main', 'licensing', 'public-key.pem'), 'utf8');
+    keyOk = /-----BEGIN PUBLIC KEY-----/.test(pem) &&
+      require('crypto').createPublicKey(pem).asymmetricKeyType === 'ed25519';
+    keyDetail = keyOk ? 'Ed25519 public key embedded' : 'not a valid Ed25519 public key';
+  } catch (err) {
+    keyDetail = 'missing (' + err.code + ')';
+  }
+  record('licensing-public-key', keyOk, keyDetail);
+
+  // The vendor private key must NEVER be packaged or committed.
+  const privateKeyInApp = [
+    'main/licensing/license-private.pem',
+    'scripts/keys/license-private.pem',
+  ].some((rel) => {
+    const abs = path.join(root, rel);
+    if (!fs.existsSync(abs)) return false;
+    return rel.startsWith('main/'); // scripts/keys is vendor-only + gitignored
+  });
+  record('licensing-private-key-not-shipped', !privateKeyInApp,
+    privateKeyInApp ? 'PRIVATE KEY FOUND INSIDE THE APP' : 'no private key under main/');
+
+  // NSIS hook that writes the install anchor (blocks trial resets on Windows).
+  let nsisOk = false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    nsisOk = !!(pkg.build && pkg.build.nsis && pkg.build.nsis.include === 'build/installer.nsh') &&
+      pkg.build.nsis.deleteAppDataOnUninstall === false;
+  } catch (err) {
+    nsisOk = false;
+  }
+  record('licensing-installer-hook', nsisOk,
+    nsisOk ? 'nsis.include wired, appdata preserved on uninstall' : 'package.json nsis config missing include/deleteAppDataOnUninstall');
+}
+
+// The vendor-only License Studio (tools/license-studio) must never be
+// packaged, committed, or copied into a release. It signs licences with the
+// private key, so if it leaked, anyone could mint activation keys.
+function verifyVendorToolIsolation() {
+  const root = path.join(__dirname, '..');
+  let pkg = null;
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  } catch (err) {
+    pkg = null;
+  }
+
+  const files = (pkg && pkg.build && Array.isArray(pkg.build.files)) ? pkg.build.files : [];
+  const includesTools = files.some((f) => /^!?tools\//.test(f) && !String(f).startsWith('!'));
+  const excludesTools = files.some((f) => String(f).trim() === '!tools/**');
+  record('vendor-tool-excluded-from-build', !includesTools && excludesTools,
+    includesTools ? 'build.files PACKAGES tools/'
+      : excludesTools ? 'build.files excludes tools/**' : 'build.files is missing "!tools/**"');
+
+  let ignored = false;
+  try {
+    ignored = /^\s*tools\/license-studio\/?\s*$/m.test(
+      fs.readFileSync(path.join(root, '.gitignore'), 'utf8')
+    );
+  } catch (err) {
+    ignored = false;
+  }
+  record('vendor-tool-git-ignored', ignored,
+    ignored ? 'tools/license-studio/ is git-ignored' : 'tools/license-studio/ is NOT in .gitignore');
+
+  // If the tool is present on this machine, make sure it is wired to the
+  // shared token module rather than carrying a copy of the signing code.
+  const toolDir = path.join(root, 'tools', 'license-studio');
+  if (fs.existsSync(toolDir)) {
+    const core = path.join(toolDir, 'licensing-core.js');
+    let wired = false;
+    try {
+      const src = fs.readFileSync(core, 'utf8');
+      wired = /main\/licensing\/license-token/.test(src) || /'license-token'/.test(src);
+    } catch (err) {
+      wired = false;
+    }
+    record('vendor-tool-uses-shared-token', wired,
+      wired ? 'studio signs with main/licensing/license-token.js'
+        : 'studio does not reuse the shared token module');
+  }
+}
+
+const VENDOR_SENTINELS = ['licensing-core', 'license-studio', 'license-private'];
+
+function findAppAsars(dir) {
+  const out = [];
+  const stack = [dir];
+  while (stack.length) {
+    const current = stack.pop();
+    let ents;
+    try { ents = fs.readdirSync(current, { withFileTypes: true }); } catch (e) { continue; }
+    for (const ent of ents) {
+      const p = path.join(current, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name === 'node_modules') continue;
+        stack.push(p);
+      } else if (ent.name === 'app.asar') {
+        out.push(p);
+      }
+    }
+  }
+  return out;
+}
+
+/** Scan every built app for the studio's source or a private key. */
+function verifyNoVendorToolInBuild(unpacked) {
+  const leaks = [];
+  let scanned = 0;
+
+  for (const app of unpacked) {
+    for (const asarPath of findAppAsars(app.dir)) {
+      scanned += 1;
+      let buf;
+      try { buf = fs.readFileSync(asarPath); } catch (e) { continue; }
+      const text = buf.toString('latin1');
+      for (const needle of VENDOR_SENTINELS) {
+        if (text.includes(needle)) {
+          leaks.push(path.relative(path.join(__dirname, '..'), asarPath) + ' contains "' + needle + '"');
+        }
+      }
+    }
+  }
+
+  if (!scanned) {
+    record('vendor-tool-not-shipped', true, 'no app.asar found to scan (unpacked builds absent)');
+    return;
+  }
+  record('vendor-tool-not-shipped', leaks.length === 0,
+    leaks.length ? 'LEAK: ' + leaks.join('; ') : `${scanned} app.asar file(s) clean`);
+}
+
 function main() {
+  verifyLicensingAssets();
+  verifyVendorToolIsolation();
+
   if (!fs.existsSync(DIST)) {
-    console.log('No dist/ directory — build installers first (npm run dist:all). Nothing to verify.');
+    console.log('No dist/ directory — build installers first (npm run dist:all). Nothing else to verify.');
+    finish();
     return;
   }
   const entries = fs.readdirSync(DIST, { withFileTypes: true });
-  const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
   const files = entries.filter((e) => e.isFile()).map((e) => e.name);
 
+  // Unpacked builds normally sit directly in dist/, but the mac/win/linux build
+  // steps park them under dist/.unpacked/ afterwards so Spotlight does not list
+  // them as extra "SmartPDF" applications next to the installed one. Look in
+  // both locations.
+  const unpacked = [];
+  for (const root of [DIST, path.join(DIST, '.unpacked')]) {
+    if (!fs.existsSync(root)) continue;
+    for (const e of fs.readdirSync(root, { withFileTypes: true })) {
+      if (e.isDirectory() && !e.name.startsWith('.')) {
+        unpacked.push({ name: e.name, dir: path.join(root, e.name) });
+      }
+    }
+  }
+
+  verifyNoVendorToolInBuild(unpacked);
+
   for (const t of TARGETS) {
-    const dir = dirs.find((d) => t.match(d));
-    if (!dir) {
+    const hit = unpacked.find((u) => t.match(u.name));
+    if (!hit) {
       record(t.key, false, `no unpacked build dir found in dist/ (missing target?)`);
       continue;
     }
-    const nodes = findCanvasNode(path.join(DIST, dir));
+    const dir = hit.name;
+    const nodes = findCanvasNode(hit.dir);
     if (!nodes.length) {
       record(t.key, false, `${dir}: no canvas.node found (native module not packaged)`);
       continue;
@@ -113,8 +295,12 @@ function main() {
     record(t.key, ok, `${dir}: ${details.join('; ')}`);
   }
 
+  finish();
+}
+
+function finish() {
   const passed = results.filter((r) => r.pass).length;
-  console.log(`\nPACKAGING: ${passed}/${results.length} targets OK`);
+  console.log(`\nPACKAGING: ${passed}/${results.length} checks OK`);
   process.exitCode = passed === results.length ? 0 : 1;
 }
 
