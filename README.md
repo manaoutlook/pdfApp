@@ -121,6 +121,29 @@ npm start
 
 This launches the app directly from source without building an installer.
 
+### Helper scripts (start / stop in the background)
+
+```bash
+./start_app.sh              # start in the background, waits for a healthy boot
+./start_app.sh --foreground # run attached to this terminal (Ctrl+C quits)
+./start_app.sh --restart    # stop the running instance, then start
+./start_app.sh --log        # start if needed, then follow the app log
+./start_app.sh --status     # is it running?
+./stop_app.sh               # graceful stop (SIGTERM → SIGKILL after 10s)
+./stop_app.sh --force       # SIGKILL immediately
+./stop_app.sh --status      # same report, changes nothing
+```
+
+`start_app.sh` launches Electron directly from this checkout, verifies the main
+process actually booted (all IPC handlers registered), and refuses to start a
+second instance — no `singleInstanceLock` is used by the app itself. Runtime
+state lives in the git-ignored `.run/` folder (`app.pid`, `app.log`, plus one
+`app.log.prev`). `stop_app.sh` also sweeps Electron processes from this checkout
+that were started manually with `npm start`.
+
+If startup fails, the last 25 log lines are printed and the half-started
+instance is cleaned up.
+
 ---
 
 ## 🏗️ Build Commands
